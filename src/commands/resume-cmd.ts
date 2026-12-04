@@ -16,6 +16,7 @@ export async function resumeCommand(
   options: {
     in?: string;
     reference?: boolean;
+    tui?: boolean;
     noTui?: boolean;
     preset?: string;
     configPath?: string;
@@ -26,7 +27,8 @@ export async function resumeCommand(
   forwarding?: HandoffForwardingOptions,
 ): Promise<void> {
   try {
-    const spinner = context.isTTY && !options.noTui ? ora('Finding session...').start() : null;
+    const noTui = options.tui === false || options.noTui === true;
+    const spinner = context.isTTY && !noTui ? ora('Finding session...').start() : null;
     const session = await findSession(sessionId);
     if (spinner) spinner.stop();
 
@@ -84,7 +86,7 @@ export async function resumeCommand(
     };
 
     // In non-interactive mode, just resume directly
-    if (!context.isTTY || options.noTui) {
+    if (!context.isTTY || noTui) {
       const effectiveForwarding = forwardingFor(target);
       if (target && effectiveForwarding) {
         const resolved = resolveCrossToolForwarding(target, effectiveForwarding);

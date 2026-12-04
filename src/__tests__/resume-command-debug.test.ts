@@ -14,6 +14,7 @@ const resolveCrossToolForwardingMock = vi.fn(() => ({
   parsed: { tokens: [], occurrences: [] },
   consumedIndices: new Set<number>(),
 }));
+const selectTargetToolMock = vi.fn();
 
 vi.mock('../utils/index.js', () => ({
   findSession: findSessionMock,
@@ -32,7 +33,7 @@ vi.mock('../utils/resume.js', async (importOriginal) => {
 });
 
 vi.mock('../commands/_shared.js', () => ({
-  selectTargetTool: vi.fn(),
+  selectTargetTool: selectTargetToolMock,
   showForwardingWarnings: vi.fn(),
 }));
 
@@ -69,6 +70,7 @@ describe('resumeCommand debug prompt option', () => {
     resumeMock.mockReset();
     getResumeCommandMock.mockClear();
     resolveCrossToolForwardingMock.mockClear();
+    selectTargetToolMock.mockReset();
     logSpy.mockClear();
     errorSpy.mockClear();
     chdirSpy.mockClear();
@@ -89,6 +91,21 @@ describe('resumeCommand debug prompt option', () => {
     expect(output).not.toContain('Session:');
     expect(output).not.toContain('Command:');
     expect(chdirSpy).toHaveBeenCalledWith('/tmp/project');
+  });
+
+  it('does not prompt when Commander maps --no-tui to tui false', async () => {
+    findSessionMock.mockResolvedValue(makeSession());
+
+    await resumeCommand('resume-debug-test', { tui: false } as never, { isTTY: true });
+
+    expect(selectTargetToolMock).not.toHaveBeenCalled();
+    expect(resumeMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'resume-debug-test' }),
+      undefined,
+      'inline',
+      undefined,
+      expect.any(Object),
+    );
   });
 
   it('rejects invalid --in targets before resolving forwarding or resuming', async () => {
