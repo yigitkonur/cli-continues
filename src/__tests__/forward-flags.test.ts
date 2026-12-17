@@ -138,8 +138,9 @@ describe('cross-tool forwarding', () => {
     );
   });
 
-  it('does not apply dangerous default init flags for handoff targets', () => {
+  it('does not inject implicit default init flags for handoff targets', () => {
     expect(getDefaultHandoffInitArgs('claude')).toEqual([]);
+    expect(getDefaultHandoffInitArgs('codex')).toEqual([]);
     expect(getDefaultHandoffInitArgs('copilot')).toEqual([]);
     expect(getDefaultHandoffInitArgs('gemini')).toEqual([]);
     expect(getDefaultHandoffInitArgs('cursor')).toEqual([]);
@@ -149,45 +150,35 @@ describe('cross-tool forwarding', () => {
     expect(getDefaultHandoffInitArgs('kiro')).toEqual([]);
     expect(getDefaultHandoffInitArgs('crush')).toEqual([]);
     expect(getDefaultHandoffInitArgs('qwen-code')).toEqual([]);
-
-    expect(getDefaultHandoffInitArgs('codex')).toEqual([
-      '-c',
-      'model_reasoning_effort="high"',
-      '-c',
-      'model_reasoning_summary="detailed"',
-      '-c',
-      'model_supports_reasoning_summaries=true',
-    ]);
   });
 
-  it('keeps codex reasoning defaults when explicit forwarding args are present', () => {
-    const args = getDefaultHandoffInitArgs('codex', [
-      '--dangerously-bypass-approvals-and-sandbox',
-      '--sandbox',
-      'workspace-write',
-    ]);
+  it('does not inject deprecated codex -c overrides in command preview', () => {
+    const session: UnifiedSession = {
+      id: 'abc123456789',
+      source: 'claude',
+      cwd: '/tmp/project',
+      lines: 10,
+      bytes: 120,
+      createdAt: new Date('2026-02-20T00:00:00.000Z'),
+      updatedAt: new Date('2026-02-20T00:00:00.000Z'),
+      originalPath: '/tmp/session.jsonl',
+    };
 
-    expect(args).toEqual([
-      '-c',
-      'model_reasoning_effort="high"',
-      '-c',
-      'model_reasoning_summary="detailed"',
-      '-c',
-      'model_supports_reasoning_summaries=true',
-    ]);
+    const command = getResumeCommand(session, 'codex');
+
+    expect(command).toBe('continues resume abc123456789 --in codex');
+    expect(command).not.toContain('model_supports_reasoning_summaries');
+    expect(command).not.toContain('model_reasoning_effort');
+    expect(command).not.toContain('model_reasoning_summary');
   });
 
-  it('keeps codex reasoning defaults when approval-mode is explicitly set', () => {
-    const args = getDefaultHandoffInitArgs('codex', ['--approval-mode', 'yolo']);
+  it('preserves explicit codex --config overrides when forwarded', () => {
+    const resolved = resolveCrossToolForwarding('codex', {
+      rawArgs: ['-c', 'model_reasoning_effort="xhigh"'],
+    });
 
-    expect(args).toEqual([
-      '-c',
-      'model_reasoning_effort="high"',
-      '-c',
-      'model_reasoning_summary="detailed"',
-      '-c',
-      'model_supports_reasoning_summaries=true',
-    ]);
+    expect(resolved.mappedArgs).toEqual(['--config', 'model_reasoning_effort="xhigh"']);
+    expect(getDefaultHandoffInitArgs('codex', resolved.extraArgs)).toEqual([]);
   });
 
   it('shows mapped forward args in cross-tool command preview', () => {
