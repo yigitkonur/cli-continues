@@ -246,4 +246,39 @@ describe('claude parser hardening', () => {
     ]);
     expect(context.markdown).not.toContain('local-command-stdout');
   });
+
+  it('prefers the latest custom-title entry over firstUserMessage in both full and lightweight modes', async () => {
+    const configDir = makeConfigDir();
+    const id = '55555555-5555-4555-8555-555555555555';
+    const cwd = '/tmp/claude-project';
+    const projectDir = path.join(configDir, 'projects', '-tmp-claude-project');
+    const filePath = path.join(projectDir, `${id}.jsonl`);
+
+    // Place an early custom-title in the head AND a newer rename beyond the 50-line head scan
+    const rows: unknown[] = [
+      ...makeRows({
+        id,
+        first: '2026-04-15T10:00:00.000Z',
+        last: '2026-04-15T10:01:00.000Z',
+        cwd,
+      }),
+      { type: 'custom-title', customTitle: 'Early Head Name', sessionId: id },
+      ...Array.from({ length: 60 }, (_, idx) => ({
+        type: 'assistant',
+        timestamp: `2026-04-15T10:02:${String(idx).padStart(2, '0')}.000Z`,
+        sessionId: id,
+        cwd,
+        message: { role: 'assistant', content: `progress step ${idx}` },
+      })),
+      { type: 'custom-title', customTitle: 'Final Custom Name', sessionId: id },
+    ];
+    writeJsonl(filePath, rows);
+
+    const { parseClaudeSessions } = await loadClaudeParser(configDir);
+    const fullSessions = await parseClaudeSessions();
+    const lightSessions = await parseClaudeSessions({ lightweight: true });
+
+    expect(fullSessions[0].summary).toBe('Final Custom Name');
+    expect(lightSessions[0].summary).toBe('Final Custom Name');
+  });
 });
