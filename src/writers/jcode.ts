@@ -3,7 +3,6 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
-import { translateToolCallForTarget } from './tool-translator.js';
 
 export interface NativeWriteResult {
   id: string;
@@ -56,20 +55,19 @@ export function writeJcodeNativeSession(context: SessionContext): NativeWriteRes
     const toolResults: Array<Record<string, unknown>> = [];
     if (msg.role === 'assistant') {
       for (const tc of msg.toolCalls ?? []) {
-        const translated = translateToolCallForTarget(tc, 'jcode');
-        const callId = translated.id || `call_${ts}_${idx}_${crypto.randomBytes(3).toString('hex')}`;
+        const callId = tc.id || `call_${ts}_${idx}_${crypto.randomBytes(3).toString('hex')}`;
         content.push({
           type: 'tool_use',
           id: callId,
-          name: translated.name,
-          input: translated.arguments,
+          name: tc.name,
+          input: tc.arguments ?? {},
         });
-        if (translated.result !== undefined) {
+        if (tc.result !== undefined) {
           toolResults.push({
             type: 'tool_result',
             tool_use_id: callId,
-            content: translated.result,
-            is_error: translated.success === false,
+            content: tc.result,
+            is_error: tc.success === false,
           });
         }
       }

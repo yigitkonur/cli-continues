@@ -1242,7 +1242,21 @@ function extractFromCliDbSteps(steps: CliDbStep[], config: VerbosityConfig, fall
         const resultInner = readLengthDelimitedFieldMap(resultWrapper);
         const resultBytes = resultInner.get(1)?.[0];
         const resultText = resultBytes ? bytesToUtf8(resultBytes) : undefined;
-        const targetCall = pendingToolCalls.shift();
+        // Result field 2 carries a linkage entry {1: key, 2: callId} written by
+        // continues/session-migrate style producers; match by id when present.
+        let linkedCallId: string | undefined;
+        const linkageRaw = resultInner.get(2)?.[0];
+        if (linkageRaw) {
+          const linkage = readLengthDelimitedFieldMap(linkageRaw);
+          const linked = linkage.get(2)?.[0];
+          if (linked) linkedCallId = bytesToUtf8(linked)?.trim() || undefined;
+        }
+        let targetCall: ToolCall | undefined;
+        if (linkedCallId) {
+          const matchIndex = pendingToolCalls.findIndex((c) => c.id === linkedCallId);
+          if (matchIndex >= 0) targetCall = pendingToolCalls.splice(matchIndex, 1)[0];
+        }
+        targetCall ??= pendingToolCalls.shift();
         if (targetCall && resultText !== undefined) {
           targetCall.result = resultText;
         }

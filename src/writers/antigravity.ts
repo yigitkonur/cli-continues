@@ -5,7 +5,6 @@ import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
 import type { NativeWriteResult } from './jcode.js';
-import { translateToolCallForTarget } from './tool-translator.js';
 
 function getAntigravityCliConversationsDir(): string {
   const explicit = process.env.ANTIGRAVITY_CLI_HOME?.trim();
@@ -174,16 +173,22 @@ export function writeAntigravityNativeSession(context: SessionContext): NativeWr
     );
 
     let idx = 0;
-    const emitStep = (stepType: number, payloadField: number, nativePayload: Buffer): void => {
+    const emitStep = (
+      stepType: number,
+      payloadField: number,
+      nativePayload: Buffer,
+      options?: { status?: number; metadataPrefix?: Buffer },
+    ): void => {
       const ref = Buffer.concat([fieldText(1, trajectoryId), fieldVarint(2, idx), fieldText(4, conversationId)]);
-      const metadata = fieldBytes(20, ref);
+      const metadata = Buffer.concat([options?.metadataPrefix ?? Buffer.alloc(0), fieldBytes(20, ref)]);
+      const status = options?.status ?? 3;
       const outer = Buffer.concat([
         fieldVarint(1, stepType),
-        fieldVarint(4, 3),
+        fieldVarint(4, status),
         fieldBytes(5, metadata),
         fieldBytes(payloadField, nativePayload),
       ]);
-      insertStep.run(idx, stepType, 3, metadata, outer);
+      insertStep.run(idx, stepType, status, metadata, outer);
       idx += 1;
     };
 
@@ -208,36 +213,49 @@ export function writeAntigravityNativeSession(context: SessionContext): NativeWr
       const toolCalls = msg.toolCalls ?? [];
       if (!msg.content.trim() && !thinkingText && toolCalls.length === 0) continue;
 
+      // Tool calls are stored verbatim (portable name + JSON args) — the same
+      // convention proven by clean-room Antigravity adapters. Arbitrary names go
+      // through the generic-tool path; they are never renamed to privileged
+      // built-ins.
+      const emittedCalls = toolCalls.map((tc) => ({
+        callId: tc.id || `call_${crypto.randomBytes(6).toString('hex')}`,
+        name: tc.name,
+        args: tc.arguments ?? {},
+        result: tc.result,
+        success: tc.success,
+      }));
+
       const parts: Buffer[] = [];
       if (msg.content.trim()) parts.push(fieldText(1, msg.content));
       if (thinkingText) parts.push(fieldText(3, thinkingText));
       parts.push(fieldText(6, crypto.randomUUID()));
-      for (const tc of toolCalls) {
-        const translated = translateToolCallForTarget(tc, 'antigravity');
-        const callId = translated.id || `call_${crypto.randomBytes(6).toString('hex')}`;
+      for (const call of emittedCalls) {
         const toolEntry = Buffer.concat([
-          fieldText(1, callId),
-          fieldText(2, translated.name),
-          fieldText(3, JSON.stringify(translated.arguments)),
+          fieldText(1, call.callId),
+          fieldText(2, call.name),
+          fieldText(3, JSON.stringify(call.args)),
         ]);
         parts.push(fieldBytes(7, toolEntry));
       }
       emitStep(15, 20, Buffer.concat(parts));
 
-      for (const tc of toolCalls) {
-        const translated = translateToolCallForTarget(tc, 'antigravity');
-        if (translated.result === undefined) continue;
+      for (const call of emittedCalls) {
+        if (call.result === undefined) continue;
         const genericParts: Buffer[] = [];
-        for (const [k, v] of Object.entries(translated.arguments)) {
-          genericParts.push(
-            fieldBytes(
-              1,
-              Buffer.concat([fieldText(1, k), fieldText(2, typeof v === 'string' ? v : JSON.stringify(v))]),
-            ),
-          );
+        for (const [k, v] of Object.entries(call.args)) {
+          genericParts.push(fieldBytes(1, Buffer.concat([fieldText(1, k), fieldText(2, JSON.stringify(v))])));
         }
-        genericParts.push(fieldBytes(2, fieldText(1, translated.result)));
-        emitStep(132, 140, Buffer.concat(genericParts));
+        const linkage = Buffer.concat([fieldText(1, 'continues_call_id'), fieldText(2, call.callId)]);
+        genericParts.push(fieldBytes(2, Buffer.concat([fieldText(1, call.result), fieldBytes(2, linkage)])));
+        const nativeCall = Buffer.concat([
+          fieldText(1, call.callId),
+          fieldText(2, call.name),
+          fieldText(3, JSON.stringify(call.args)),
+        ]);
+        emitStep(132, 140, Buffer.concat(genericParts), {
+          status: call.success === false ? 7 : 3,
+          metadataPrefix: fieldBytes(4, nativeCall),
+        });
       }
     }
 

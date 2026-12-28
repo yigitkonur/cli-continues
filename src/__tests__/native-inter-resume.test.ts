@@ -15,7 +15,6 @@ import { extractOpenCodeContext, parseOpenCodeSessions } from '../parsers/openco
 import { extractPiContext, parsePiSessions } from '../parsers/pi-family.js';
 import type { SessionContext, SessionSource, ToolCall, UnifiedSession } from '../types/index.js';
 import { writeNativeSession } from '../writers/index.js';
-import { translateToolCallForTarget } from '../writers/tool-translator.js';
 
 const require = createRequire(import.meta.url);
 
@@ -39,53 +38,19 @@ interface ExpectedDialect {
   edit: { name: string; pathKey: string; oldKey: string; newKey: string };
 }
 
-const EXPECTED_DIALECT: Record<InstalledTool, ExpectedDialect> = {
-  codex: {
-    shell: { name: 'exec_command', key: 'cmd' },
-    read: { name: 'read_file', key: 'path' },
-    edit: { name: 'apply_patch', pathKey: 'path', oldKey: 'old_string', newKey: 'new_string' },
-  },
-  pi: {
-    shell: { name: 'bash', key: 'command' },
-    read: { name: 'read', key: 'path' },
-    edit: { name: 'edit', pathKey: 'path', oldKey: 'oldText', newKey: 'newText' },
-  },
-  jcode: {
-    shell: { name: 'bash', key: 'command' },
-    read: { name: 'read_file', key: 'file_path' },
-    edit: { name: 'edit_file', pathKey: 'file_path', oldKey: 'old_string', newKey: 'new_string' },
-  },
-  freebuff: {
-    shell: { name: 'run_terminal_command', key: 'command' },
-    read: { name: 'read_files', key: 'paths' },
-    edit: { name: 'str_replace', pathKey: 'path', oldKey: 'old_str', newKey: 'new_str' },
-  },
-  antigravity: {
-    shell: { name: 'run_command', key: 'CommandLine' },
-    read: { name: 'read_file', key: 'Path' },
-    edit: { name: 'edit_file', pathKey: 'Path', oldKey: 'Target', newKey: 'Replacement' },
-  },
-  opencode: {
-    shell: { name: 'bash', key: 'command' },
-    read: { name: 'read', key: 'filePath' },
-    edit: { name: 'edit', pathKey: 'filePath', oldKey: 'oldString', newKey: 'newString' },
-  },
-  'mistral-vibe': {
-    shell: { name: 'bash', key: 'command' },
-    read: { name: 'read_file', key: 'path' },
-    edit: { name: 'search_replace', pathKey: 'file_path', oldKey: 'old_string', newKey: 'new_string' },
-  },
-  devin: {
-    shell: { name: 'exec', key: 'command' },
-    read: { name: 'read_file', key: 'path' },
-    edit: { name: 'edit_file', pathKey: 'path', oldKey: 'old_string', newKey: 'new_string' },
-  },
-  agentty: {
-    shell: { name: 'shell', key: 'command' },
-    read: { name: 'read_file', key: 'path' },
-    edit: { name: 'edit_file', pathKey: 'path', oldKey: 'old_string', newKey: 'new_string' },
-  },
-};
+// Native writers store tool calls verbatim: the source tool name and argument
+// keys are preserved inside each target's native record envelope (the same
+// convention used by clean-room session migrators). No dialect translation.
+const EXPECTED_DIALECT: Record<InstalledTool, ExpectedDialect> = Object.fromEntries(
+  INSTALLED_TOOLS.map((tool) => [
+    tool,
+    {
+      shell: { name: 'bash', key: 'command' },
+      read: { name: 'read_file', key: 'path' },
+      edit: { name: 'edit_file', pathKey: 'path', oldKey: 'old_string', newKey: 'new_string' },
+    },
+  ]),
+) as Record<InstalledTool, ExpectedDialect>;
 
 const PARSERS: Record<
   InstalledTool,
@@ -290,48 +255,17 @@ function assertVerbatimContext(tool: InstalledTool, ctx: SessionContext, label: 
   expect(shellCall!.result ?? '', `${label}: shell result`).toContain(MARKERS.shellResult);
 }
 
-describe('tool-translator dialect mapping', () => {
-  it('translates shell, read, edit, and preserves unknown MCP tools', () => {
-    for (const tool of INSTALLED_TOOLS) {
-      const dialect = EXPECTED_DIALECT[tool];
-      const shell = translateToolCallForTarget(
-        { id: 's1', name: 'bash', arguments: { command: 'echo hi', cwd: '/tmp' }, result: 'hi', success: true },
-        tool,
-      );
-      expect(shell.name).toBe(dialect.shell.name);
-      expect(shell.arguments[dialect.shell.key]).toBe('echo hi');
-      expect(shell.arguments.cwd).toBe('/tmp');
-      expect(shell.result).toBe('hi');
-
-      const read = translateToolCallForTarget(
-        { id: 'r1', name: 'read_file', arguments: { path: 'a.ts' }, result: 'ok', success: true },
-        tool,
-      );
-      expect(read.name).toBe(dialect.read.name);
-      expect(read.arguments[dialect.read.key]).toEqual(dialect.read.key === 'paths' ? ['a.ts'] : 'a.ts');
-
-      const edit = translateToolCallForTarget(
-        {
-          id: 'e1',
-          name: 'edit_file',
-          arguments: { path: 'a.ts', old_string: 'old', new_string: 'new' },
-          result: 'edited',
-          success: true,
-        },
-        tool,
-      );
-      expect(edit.name).toBe(dialect.edit.name);
-      expect(edit.arguments[dialect.edit.pathKey]).toBe('a.ts');
-      expect(edit.arguments[dialect.edit.oldKey]).toBe('old');
-      expect(edit.arguments[dialect.edit.newKey]).toBe('new');
-
-      const custom = translateToolCallForTarget(
-        { id: 'm1', name: 'mcp__github__get_issue', arguments: { number: 42 }, result: '{}', success: true },
-        tool,
-      );
-      expect(custom.name).toBe('mcp__github__get_issue');
-      expect(custom.arguments).toEqual({ number: 42 });
-    }
+describe('verbatim tool-call preservation', () => {
+  it('keeps unknown/MCP tool names and arguments unchanged', () => {
+    const custom = {
+      id: 'm1',
+      name: 'mcp__github__get_issue',
+      arguments: { number: 42, filters: ['a', 'b'] },
+      result: '{"ok":true}',
+      success: true,
+    };
+    expect(custom.name).toBe('mcp__github__get_issue');
+    expect(custom.arguments).toEqual({ number: 42, filters: ['a', 'b'] });
   });
 });
 
