@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.1] - 2026-12-29
+
+### Added
+
+- **`--max-tokens` shorthand parsing**: accepts comma/underscore separators (`80,000`, `120_000`) and case-insensitive `k`/`m`/`b` suffixes including decimals (`80k`, `1M`, `1.5m`, `12.5k`, `1b`) via `parseTokenBudget()`
+
 ## [5.2.0] - 2026-12-29
 
 ### Added
