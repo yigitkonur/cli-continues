@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.1.1] - 2026-12-28
+
+### Added
+
+- **Native compaction formats** for Antigravity (`step_type=23`, `CompactionStep` payload field 30), Agentty/Xibe (`meta.json` `compactions` records), Freebuff (`run-state.json` `mainAgentState.compactionSummary` with FNV-1a anchor fingerprint), Devin (`summaries/history_<id>.md` + `role=system` continuation node with `summarized_from` metadata), and Mistral Vibe (checkpoint-view injection opener/closer + `type=checkpoint`/`kind=compaction` projection entry)
+- **`xibe` tool alias**: resolves `xibe` to the `agentty` adapter across `resume --in`, `dump <source>`, `continues xibe [n]`, and `CONTINUES_XIBE_ARGS`
+
+### Fixed
+
+- **Freebuff `run-state.json` crash (`Object.entries` on null/undefined)**: populated all required `sessionState.fileContext` object/scalar maps and switched `mainAgentState.toolDefinitions` from `[]` to `{}` (`src/writers/freebuff.ts`)
+- **Verbatim tool calls & Antigravity step envelope**: stored tool calls verbatim across the 9 verified native writers and aligned Antigravity with step 15/132 envelope linkage (`continues_call_id`)
+- **Devin exclusive history write**: wrote `summaries/history_<id>.md` with `flag: 'wx'` (`src/writers/devin.ts`)
+- **Package metadata & docs**: updated `"author"` to `Ankit Samaddar` in `package.json`, synced stale `4.x.x` version references across `README.md` and `site/**`, and documented the release version checklist in `AGENTS.md`
+
 ## [5.1.0] - 2026-12-28
 
 ### Added
