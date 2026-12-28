@@ -389,7 +389,16 @@ function buildConversation(chain: DevinMessageNodeRow[], config: VerbosityConfig
     if (!chat) continue;
     const timestamp = normalizeTimestamp(node.created_at);
 
-    if (chat.role === 'system') continue;
+    if (chat.role === 'system') {
+      // Native Devin compaction injects a system node: "You are continuing work
+      // from a previous conversation thread... Summary:\n<summary>...</summary>".
+      const sysText = (chat.content ?? '').trim();
+      if (sysText.startsWith('You are continuing work from a previous conversation thread')) {
+        const match = /<summary>\s*([\s\S]*?)\s*<\/summary>/.exec(sysText);
+        if (match?.[1]?.trim()) compactSummary = match[1].trim();
+      }
+      continue;
+    }
 
     if (chat.role === 'user') {
       const text = (chat.content ?? '').trim();

@@ -30,10 +30,10 @@ handoff automatically for these targets unless `--no-native` is passed.
 | Pi             | 0.13.15    | live TUI (`pi --session <id>`)                         | preserved | preserved | —          | —          | —        | —     | —     | preserved  | preserved  |
 
 ¹ `src/parsers/antigravity.ts` now decodes protobuf `step 15` → `field 20` → `field 1` (text), `field 3` (thinking), and `field 7` (tool calls) directly.  
-² Stored as a labeled `[Imported conversation summary]\n...` user entry inside the target store (no separate portable compaction record type), and decoded back into `sessionNotes.compactSummary` on re-parse without polluting user turns.  
+² Written in Vibe's native compaction shape: checkpoint-view chunk carries the `source: "injection"` opener + preserved user messages + `<compaction_summary>` closer, the projection chunk gets a `type: "checkpoint", kind: "compaction"` entry (`details.trigger: "imported"`), and `checkpoint.json` sets `compaction_count: 1`. Parser recovers the summary from `<compaction_summary>` in `manifest.checkpoint.chunks` (plus the legacy `[Imported conversation summary]` marker).  
 ³ Written as JCode's sibling `todos/<id>-plan.json` (`{ title: "Imported Summary", user_intention }`), which `src/parsers/jcode.ts` re-parses into `sessionNotes.compactSummary`.  
 ⁴ Emitted as `{ thinking, signature: "" }` on assistant nodes (matches `sessions.db` shape; provider cryptographic signature cannot be fabricated).  
-⁵ Flattened with `metadata.continues_compaction = true` and decoded back into `sessionNotes.compactSummary` by `src/parsers/devin.ts`.
+⁵ Emitted in Devin's native compaction shape: a `role: "system"` node with "You are continuing work from a previous conversation thread…" + `<summary>` + `<conversation_history>` sections, column metadata `{"summarized_from": …}`, and a `summaries/history_<id>.md` file; decoded back into `sessionNotes.compactSummary` by `src/parsers/devin.ts`.
 
 ## Remaining native writers (not installed locally)
 
@@ -71,13 +71,16 @@ and remain strictly opt-in behind `--native`:
 - **Mistral Vibe (`3.2.9`)**: writes directly to
   `~/.vibe/logs/session/unified/<uuid>/` (`mistral.vibe.unified-session-store/v1`,
   minor `10`) with canonical sorted-key JSON, matching SHA-256 digests,
-  `reasoning` entries, `effect` tool entries, and compaction summary text.
+  `reasoning` entries, `effect` tool entries, and native compaction artifacts
+  (checkpoint-view `<compaction_summary>` chunk + `kind: "compaction"`
+  projection entry + `compaction_count: 1`).
   Parser also falls back to compacted `projection_state` chunks.
 - **Devin (`3000.18.13`)**: both parser and writer now resolve
   `%APPDATA%/devin/cli/sessions.db` on Windows and
   `~/Library/Application Support/devin/cli/sessions.db` on macOS, inserting
   brand-new sessions transactionally with linked `tool_calls`/`tool` nodes,
-  `thinking`, and `continues_compaction` summary round-tripping.
+  `thinking`, and native compaction (system continuation node +
+  `summaries/history_<id>.md` + `summarized_from` metadata) round-tripping.
 
 ## Latest smoke-test round-trip run
 
