@@ -10,7 +10,15 @@ Agent behavior instructions for `continues` — the cross-tool AI session handof
 - **After changing a parser or fixture**: run `bun run test` (Vitest) and confirm all tests pass. Do not commit with failing tests.
 - **After adding a new tool**: run `bun run link` to test the global `continues` / `cont` binary locally.
 - **Native writer verification**: whenever you add a new CLI that is installed locally, or touch an installed CLI that is not yet in `VERIFIED_NATIVE_WRITERS` (`src/writers/index.ts`), ask/remind to update/upgrade the target CLI to its latest version first, then run `bun run scripts/test-native-writers.ts` to create a synthetic native session (text + tool call + reasoning + compaction), verify it opens cleanly in the real CLI, promote it to `VERIFIED_NATIVE_WRITERS` only after live confirmation, update `docs/native-modality-evidence.md`, and clean up with `bun run scripts/clean-native-tests.ts`.
-- **Before creating/pushing any `v*` tag**: update `CHANGELOG.md` (Keep a Changelog format) with the new version section, bump `package.json` `version`, and run `bun run check`. Pushing a `v*` tag triggers `.github/workflows/release.yml`; docs-only changes under `site/**` pushed to `main` deploy automatically via `.github/workflows/pages.yml` and do **not** require a new version or tag.
+- **Before creating/pushing any `v*` tag**: update all release version references, then run `bun run check`:
+  1. `package.json` — `"version"`
+  2. `CHANGELOG.md` — add the new version section (Keep a Changelog format)
+  3. `site/index.html` — `styles.css?v=<ver>`, `app.js?v=<ver>`, `#version-pill` text (`v<ver>`), and `CONTINUES_VERSION` example (`v<ver>`)
+  4. `site/install.ps1` — `CONTINUES_VERSION` example comment (`"v<ver>"`)
+  5. `site/install.sh` — `CONTINUES_VERSION` example comment (`"v<ver>"`)
+  6. `README.md` — `CONTINUES_VERSION` example (`v<ver>`)
+
+  Pushing a `v*` tag triggers `.github/workflows/release.yml`; docs-only changes under `site/**` pushed to `main` deploy automatically via `.github/workflows/pages.yml` and do **not** require a new version or tag.
 - **Never run** `bun run test:watch`, `e2e-conversions.test.ts`, `real-e2e-full.ts`, or `stress-test.ts` in CI — these require live session files on the developer's machine.
 
 ## Coding Standards

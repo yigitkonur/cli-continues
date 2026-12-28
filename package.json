@@ -65,7 +65,7 @@
     "cross-tool",
     "cursor"
   ],
-  "author": "Yigit Konur",
+  "author": "Ankit Samaddar",
   "license": "MIT",
   "bugs": {
     "url": "https://github.com/ankitsamaddar/cli-continues/issues"

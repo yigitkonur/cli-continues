@@ -134,9 +134,29 @@ describe('Native session writers', () => {
     expect(msgs[1].blocks?.[0]).toEqual({ type: 'text', content: 'Done refactoring.', textType: 'text' });
 
     const runState = JSON.parse(fs.readFileSync(path.join(created!.path, 'run-state.json'), 'utf-8')) as {
-      sessionState: { mainAgentState: { messageHistory: unknown[] } };
+      sessionState: {
+        fileContext: Record<string, unknown>;
+        mainAgentState: { messageHistory: unknown[]; toolDefinitions: unknown };
+      };
     };
     expect(runState.sessionState.mainAgentState.messageHistory).toHaveLength(2);
+    expect(runState.sessionState.mainAgentState.toolDefinitions).toEqual({});
+    expect(Array.isArray(runState.sessionState.mainAgentState.toolDefinitions)).toBe(false);
+    for (const key of [
+      'fileTokenScores',
+      'tokenCallers',
+      'knowledgeFiles',
+      'userKnowledgeFiles',
+      'agentTemplates',
+      'customToolDefinitions',
+      'skills',
+      'gitChanges',
+      'changesSinceLastChat',
+      'shellConfigFiles',
+      'systemInfo',
+    ]) {
+      expect(runState.sessionState.fileContext[key]).toEqual({});
+    }
 
     const sessions = await parseFreebuffSessions();
     expect(sessions.some((s) => s.id === created!.id)).toBe(true);
