@@ -5,7 +5,6 @@ import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
 import type { NativeWriteResult } from './jcode.js';
-import { translateToolCallForTarget } from './tool-translator.js';
 
 function getDevinDbPath(): string {
   const explicit = process.env.DEVIN_CLI_HOME?.trim();
@@ -202,13 +201,12 @@ export function writeDevinNativeSession(context: SessionContext): NativeWriteRes
 
         if (msg.role === 'assistant') {
           const toolCalls = (msg.toolCalls ?? []).map((call, index) => {
-            const translated = translateToolCallForTarget(call, 'devin');
             return {
-              id: translated.id || `call_continues_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+              id: call.id || `call_continues_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
               index,
               kind: 'function',
-              name: translated.name,
-              arguments: translated.arguments,
+              name: call.name,
+              arguments: call.arguments ?? {},
             };
           });
           let thinkingText = '';
