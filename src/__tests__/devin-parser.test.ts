@@ -19,6 +19,9 @@ async function loadDevinParser(
 ): Promise<typeof import('../parsers/devin.js')> {
   vi.resetModules();
   vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  vi.stubEnv('XDG_DATA_HOME', path.join(home, '.local', 'share'));
+  vi.stubEnv('APPDATA', path.join(home, 'AppData', 'Roaming'));
   if (options?.envOverride !== false) {
     vi.stubEnv('DEVIN_CLI_HOME', path.join(home, '.local', 'share', 'devin', 'cli'));
   }

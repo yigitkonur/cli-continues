@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-28
+
+### Added
+
+- **Native tool-dialect translator** (`src/writers/tool-translator.ts`): translates canonical tool names and primary argument keys (`shell`, `read`, `write`, `edit`, `grep`, `glob`, `search`, `fetch`, `task`) into each target CLI's native dialect across all 9 live-verified tools (`codex`, `pi`, `jcode`, `freebuff`, `antigravity`, `opencode`, `mistral-vibe`, `devin`, `agentty`), while preserving unknown/MCP tools, call IDs, results, and extra arguments verbatim
+- **9×9 inter-resume matrix test** (`src/__tests__/native-inter-resume.test.ts`): validates text, translated tool calls, tool results, reasoning, and compaction summary fidelity across all 72 cross-tool pairs in isolated temp stores plus Windows case-insensitive `last_conversations.json` updates
+
+### Fixed
+
+- **Verbatim modality transfer across all 9 installed parsers & writers**:
+  - Updated `codex`, `pi-family`, `jcode`, `freebuff`, `antigravity`, `opencode`, `mistral-vibe`, `devin`, and `agentty` parsers to extract full `recentMessages[].toolCalls`, `sessionNotes.reasoning`, and `sessionNotes.compactSummary` without 200/500-char or first-line truncation
+  - Fixed `codex.ts` to resolve `CODEX_HOME` dynamically, `antigravity.ts` CLI SQLite decoding to pair `step 15` tool calls with `step 132` results, `opencode.ts` v2 extraction to read `state.content ?? state.output`, and `mistral-vibe.ts` unified journal/chunk parsing to buffer `effect` tool calls appearing before their `assistant` message
+  - Updated `freebuff` and `agentty` writers to emit compaction summaries, and `mistral-vibe` writer to include `callId` in unified tool entries
+- **Antigravity folder binding (`agy --continue`)**: updated `src/writers/antigravity.ts` to atomically register `<cwd> -> <conversationId>` in `cache/last_conversations.json` (preserving existing Windows drive-letter casing without duplicates), read `cache/default_project_id.txt`, and match `agy 1.6.x` workspace metadata (`wsEntry` fields `1`, `2`, optional `4` branch, and `trajectory_metadata_blob` field `25 = 1`). Updated `src/utils/resume.ts` to pass the resolved `launchCwd(session)` into `writeNativeSession`
+- **Smoke-test cleanup**: updated `scripts/test-native-writers.ts` and `scripts/clean-native-tests.ts` to snapshot and restore the previous `last_conversations.json` entry
+- **Installer hardening**: fixed `site/install.ps1` (replaced `Get-FileHash`/`Expand-Archive` with .NET `SHA256`/`ZipFile`), `site/install.sh` (CRLF-safe SHA-256 lookup, `User-Agent`, `openssl` fallback, relative symlink), and `site/uninstall.ps1` (literal path and `.del` cleanup)
+- **Cross-platform test reliability**: fixed Windows `USERPROFILE`/`APPDATA`/`XDG_DATA_HOME` env stubbing in `devin-parser.test.ts` and `droid-parser.test.ts`, protobuf step-15 fixture encoding and Linux platform scoping in `antigravity-parser.test.ts`, and `beforeAll` hook timeout in `unit-conversions.test.ts`
+
 ## [5.0.0] - 2026-12-26
 
 ### Added

@@ -123,7 +123,7 @@ function createStateDb(dbPath: string, key: string, value: string): void {
 
 function createCliConversationDb(
   dbPath: string,
-  rows: Array<{ idx: number; stepType: number; payload: string }>,
+  rows: Array<{ idx: number; stepType: number; payload: string | Buffer }>,
 ): void {
   const sqliteModule = require('node:sqlite') as {
     DatabaseSync: new (database: string) => SqliteDatabase;
@@ -136,7 +136,11 @@ function createCliConversationDb(
     );
     const insert = db.prepare('INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)');
     for (const row of rows) {
-      insert.run(row.idx, row.stepType, Buffer.from(row.payload, 'utf8'));
+      insert.run(
+        row.idx,
+        row.stepType,
+        typeof row.payload === 'string' ? Buffer.from(row.payload, 'utf8') : row.payload,
+      );
     }
   } finally {
     db.close();
@@ -300,8 +304,28 @@ describe('Antigravity parser', () => {
       {
         idx: 1,
         stepType: 15,
-        payload:
-          'I will inspect the registry. run_command {"CommandLine":"rg antigravity src/parsers/registry.ts","Cwd":"/home/user/project"}',
+        payload: fieldBytes(
+          20,
+          Buffer.concat([
+            fieldBytes(1, Buffer.from('I will inspect the registry.')),
+            fieldBytes(
+              7,
+              Buffer.concat([
+                fieldBytes(1, Buffer.from('call_1')),
+                fieldBytes(2, Buffer.from('run_command')),
+                fieldBytes(
+                  3,
+                  Buffer.from(
+                    JSON.stringify({
+                      CommandLine: 'rg antigravity src/parsers/registry.ts',
+                      Cwd: '/home/user/project',
+                    }),
+                  ),
+                ),
+              ]),
+            ),
+          ]),
+        ),
       },
     ]);
 
@@ -525,16 +549,21 @@ describe('Antigravity parser', () => {
     // ps + lsof return a fake live language_server. callRpc will fail (no real
     // listener on this port) so extractLiveContext yields null — exactly the
     // shape that used to trigger a redundant ide launch before the fix.
-    stubExecFileLiveRpc({ port: 4242, csrfToken: 'fake-token' });
+    const restorePlatform = setProcessPlatform('linux');
+    try {
+      stubExecFileLiveRpc({ port: 4242, csrfToken: 'fake-token' });
 
-    const [session] = await parseAntigravitySessions();
-    const context = await extractAntigravityContext(session);
+      const [session] = await parseAntigravitySessions();
+      const context = await extractAntigravityContext(session);
 
-    // The preflight check inside tryAutoLaunchAndConnect saw the live RPC and
-    // declined to spawn. We end up in the offline brain-artifact fallback.
-    expect(spawnMock).not.toHaveBeenCalled();
-    expect(context.recentMessages.length).toBeGreaterThan(0);
-    expect(context.recentMessages[0].content).toContain('Already-alive RPC');
+      // The preflight check inside tryAutoLaunchAndConnect saw the live RPC and
+      // declined to spawn. We end up in the offline brain-artifact fallback.
+      expect(spawnMock).not.toHaveBeenCalled();
+      expect(context.recentMessages.length).toBeGreaterThan(0);
+      expect(context.recentMessages[0].content).toContain('Already-alive RPC');
+    } finally {
+      restorePlatform();
+    }
   });
 
   it('falls back to offline gracefully when spawn throws (e.g. binary missing)', async () => {

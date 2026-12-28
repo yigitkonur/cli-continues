@@ -322,19 +322,22 @@ export async function extractMistralVibeContext(
   const pendingTasks: string[] = [];
   const reasoningHighlights: string[] = [];
   let compactSummary: string | undefined;
+  let pendingToolCalls: NonNullable<ConversationMessage['toolCalls']> = [];
 
-  const attachToolCallToLastAssistant = (
-    toolCall: NonNullable<ConversationMessage['toolCalls']>[number],
-    timestamp?: Date,
-  ): void => {
-    for (let i = recentMessages.length - 1; i >= 0; i -= 1) {
-      if (recentMessages[i].role === 'assistant') {
-        recentMessages[i].toolCalls ??= [];
-        recentMessages[i].toolCalls!.push(toolCall);
-        return;
-      }
+  const flushPendingToolCalls = (timestamp?: Date): void => {
+    if (pendingToolCalls.length === 0) return;
+    recentMessages.push({ role: 'assistant', content: '', timestamp, toolCalls: pendingToolCalls });
+    pendingToolCalls = [];
+  };
+
+  const attachToolCallToLastAssistant = (toolCall: NonNullable<ConversationMessage['toolCalls']>[number]): void => {
+    const last = recentMessages.at(-1);
+    if (last?.role === 'assistant') {
+      last.toolCalls ??= [];
+      last.toolCalls.push(toolCall);
+      return;
     }
-    recentMessages.push({ role: 'assistant', content: '', timestamp, toolCalls: [toolCall] });
+    pendingToolCalls.push(toolCall);
   };
 
   if (fs.existsSync(messagesPath)) {
@@ -382,11 +385,20 @@ export async function extractMistralVibeContext(
               if (entry.role === 'user' && /^\[Imported conversation summary\]\s*/i.test(text)) {
                 compactSummary = text.replace(/^\[Imported conversation summary\]\s*/i, '').trim();
               } else {
-                recentMessages.push({
-                  role: entry.role,
-                  content: text,
-                  timestamp: typeof entry.createdAt === 'number' ? new Date(entry.createdAt) : undefined,
-                });
+                const timestamp = typeof entry.createdAt === 'number' ? new Date(entry.createdAt) : undefined;
+                if (entry.role === 'user') {
+                  flushPendingToolCalls(timestamp);
+                  recentMessages.push({ role: 'user', content: text, timestamp });
+                } else {
+                  const carried = pendingToolCalls.length > 0 ? pendingToolCalls : undefined;
+                  pendingToolCalls = [];
+                  recentMessages.push({
+                    role: 'assistant',
+                    content: text,
+                    timestamp,
+                    ...(carried ? { toolCalls: carried } : {}),
+                  });
+                }
               }
             }
           } else if (entry.type === 'reasoning' && typeof entry.text === 'string' && entry.text.trim()) {
@@ -396,21 +408,19 @@ export async function extractMistralVibeContext(
           } else if (entry.type === 'effect' && entry.detail?.kind === 'tool' && entry.detail.toolName) {
             const isError = entry.state?.status === 'error' || entry.state?.status === 'failed';
             recordVibeToolCall(collector, entry.detail.toolName, entry.detail.input ?? {}, pendingTasks, isError);
-            attachToolCallToLastAssistant(
-              {
-                name: entry.detail.toolName,
-                ...(entry.detail.callId ? { id: entry.detail.callId } : {}),
-                arguments: entry.detail.input ?? {},
-                ...(entry.state?.outputText !== undefined ? { result: entry.state.outputText } : {}),
-                success: !isError,
-              },
-              typeof entry.createdAt === 'number' ? new Date(entry.createdAt) : undefined,
-            );
+            attachToolCallToLastAssistant({
+              name: entry.detail.toolName,
+              ...(entry.detail.callId ? { id: entry.detail.callId } : {}),
+              arguments: entry.detail.input ?? {},
+              ...(entry.state?.outputText !== undefined ? { result: entry.state.outputText } : {}),
+              success: !isError,
+            });
           }
         }
         return 'continue';
       });
     }
+    flushPendingToolCalls();
 
     // Fallback for compacted unified sessions where entries live in projection_state chunks
     if (recentMessages.length === 0) {
@@ -444,11 +454,20 @@ export async function extractMistralVibeContext(
                       if (entry.role === 'user' && /^\[Imported conversation summary\]\s*/i.test(text)) {
                         compactSummary = text.replace(/^\[Imported conversation summary\]\s*/i, '').trim();
                       } else {
-                        recentMessages.push({
-                          role: entry.role,
-                          content: text,
-                          timestamp: typeof entry.createdAt === 'number' ? new Date(entry.createdAt) : undefined,
-                        });
+                        const timestamp = typeof entry.createdAt === 'number' ? new Date(entry.createdAt) : undefined;
+                        if (entry.role === 'user') {
+                          flushPendingToolCalls(timestamp);
+                          recentMessages.push({ role: 'user', content: text, timestamp });
+                        } else {
+                          const carried = pendingToolCalls.length > 0 ? pendingToolCalls : undefined;
+                          pendingToolCalls = [];
+                          recentMessages.push({
+                            role: 'assistant',
+                            content: text,
+                            timestamp,
+                            ...(carried ? { toolCalls: carried } : {}),
+                          });
+                        }
                       }
                     }
                   } else if (entry.type === 'reasoning' && typeof entry.text === 'string' && entry.text.trim()) {
@@ -464,19 +483,17 @@ export async function extractMistralVibeContext(
                       pendingTasks,
                       isError,
                     );
-                    attachToolCallToLastAssistant(
-                      {
-                        name: entry.detail.toolName,
-                        ...(entry.detail.callId ? { id: entry.detail.callId } : {}),
-                        arguments: entry.detail.input ?? {},
-                        ...(entry.state?.outputText !== undefined ? { result: entry.state.outputText } : {}),
-                        success: !isError,
-                      },
-                      typeof entry.createdAt === 'number' ? new Date(entry.createdAt) : undefined,
-                    );
+                    attachToolCallToLastAssistant({
+                      name: entry.detail.toolName,
+                      ...(entry.detail.callId ? { id: entry.detail.callId } : {}),
+                      arguments: entry.detail.input ?? {},
+                      ...(entry.state?.outputText !== undefined ? { result: entry.state.outputText } : {}),
+                      success: !isError,
+                    });
                   }
                 }
               }
+              flushPendingToolCalls();
             }
           }
         }

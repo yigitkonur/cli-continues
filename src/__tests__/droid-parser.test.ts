@@ -51,6 +51,7 @@ function makeRows(opts: { id: string; cwd?: string; first?: string; last?: strin
 async function loadDroidParser(home: string): Promise<typeof import('../parsers/droid.js')> {
   vi.resetModules();
   vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
   return import('../parsers/droid.js');
 }
 
