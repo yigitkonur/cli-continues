@@ -22,7 +22,7 @@ import { countDiffStats, extractStdoutTail, formatEditDiff, formatNewFileDiff } 
 import { findFiles, listSubdirectories, mapConcurrent } from '../utils/fs-helpers.js';
 import { getFileStats, readJsonlFile, scanJsonlFile, scanJsonlHead } from '../utils/jsonl.js';
 import { generateHandoffMarkdown, safePath } from '../utils/markdown.js';
-import { extractRepo, trimMessages } from '../utils/parser-helpers.js';
+import { extractRepo, trimMessages, trimMessagesToTokenBudget } from '../utils/parser-helpers.js';
 import {
   type AnthropicMessage,
   extractAnthropicToolData,
@@ -719,6 +719,39 @@ describe('trimMessages', () => {
   it('returns all messages when count <= maxCount', () => {
     const msgs = [msg('user', 1), msg('assistant', 2)];
     expect(trimMessages(msgs, 10)).toHaveLength(2);
+  });
+
+  it('returns all messages when maxCount is 0 (unlimited)', () => {
+    const msgs = [msg('user', 1), msg('assistant', 2), msg('user', 3)];
+    expect(trimMessages(msgs, 0)).toHaveLength(3);
+  });
+});
+
+describe('trimMessagesToTokenBudget', () => {
+  const msg = (role: 'user' | 'assistant', content: string): ConversationMessage => ({ role, content });
+
+  it('returns all messages when maxTokens <= 0', () => {
+    const msgs = [msg('user', 'a'.repeat(100)), msg('assistant', 'b'.repeat(100))];
+    const res = trimMessagesToTokenBudget(msgs, 0);
+    expect(res.messages).toHaveLength(2);
+    expect(res.droppedCount).toBe(0);
+  });
+
+  it('drops oldest messages to fit within token budget', () => {
+    // Each message is 40 chars = 10 tokens
+    const msgs = [msg('user', 'a'.repeat(40)), msg('assistant', 'b'.repeat(40)), msg('user', 'c'.repeat(40))];
+    const res = trimMessagesToTokenBudget(msgs, 20);
+    expect(res.messages).toHaveLength(2);
+    expect(res.droppedCount).toBe(1);
+    expect(res.messages[0].content).toBe('b'.repeat(40));
+  });
+
+  it('always keeps at least the newest message', () => {
+    const msgs = [msg('user', 'a'.repeat(100)), msg('assistant', 'b'.repeat(400))];
+    const res = trimMessagesToTokenBudget(msgs, 10);
+    expect(res.messages).toHaveLength(1);
+    expect(res.droppedCount).toBe(1);
+    expect(res.messages[0].content).toBe('b'.repeat(400));
   });
 });
 

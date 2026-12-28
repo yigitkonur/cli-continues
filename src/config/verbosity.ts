@@ -123,6 +123,8 @@ export const VerbosityConfigSchema = z.object({
   preset: PresetNameSchema.default('standard'),
   recentMessages: z.number().int().min(0).default(10),
   maxMessageChars: z.number().int().min(0).default(500),
+  /** Optional approximate token budget (0 = unlimited). Trims oldest messages to fit. */
+  maxTokens: z.number().int().min(0).default(0),
   shell: ShellConfigSchema,
   read: ReadConfigSchema,
   write: WriteConfigSchema,
@@ -149,6 +151,7 @@ const MINIMAL_PRESET: VerbosityConfig = {
   preset: 'minimal',
   recentMessages: 3,
   maxMessageChars: 200,
+  maxTokens: 0,
   shell: {
     maxSamples: 3,
     stdoutLines: 3,
@@ -230,6 +233,7 @@ const STANDARD_PRESET: VerbosityConfig = {
   preset: 'standard',
   recentMessages: 10,
   maxMessageChars: 500,
+  maxTokens: 0,
   shell: {
     maxSamples: 8,
     stdoutLines: 5,
@@ -311,6 +315,7 @@ const VERBOSE_PRESET: VerbosityConfig = {
   preset: 'verbose',
   recentMessages: 20,
   maxMessageChars: 2000,
+  maxTokens: 0,
   shell: {
     maxSamples: 15,
     stdoutLines: 20,
@@ -387,11 +392,12 @@ const VERBOSE_PRESET: VerbosityConfig = {
   },
 };
 
-/** Everything (~unlimited). Full session data, no truncation. */
+/** Everything (unlimited). Entire conversation, no message truncation. */
 const FULL_PRESET: VerbosityConfig = {
   preset: 'full',
-  recentMessages: 50,
-  maxMessageChars: 10000,
+  recentMessages: 0,
+  maxMessageChars: 0,
+  maxTokens: 0,
   shell: {
     maxSamples: 999,
     stdoutLines: 100,
@@ -442,7 +448,7 @@ const FULL_PRESET: VerbosityConfig = {
     maxHighlights: 50,
   },
   compactSummary: {
-    maxChars: 5000,
+    maxChars: 0,
   },
   pendingTasks: {
     extractFromThinking: true,
@@ -451,7 +457,7 @@ const FULL_PRESET: VerbosityConfig = {
   },
   handoff: {
     finalAnswerChars: 20000,
-    timelineWindow: 200,
+    timelineWindow: 0,
     includeToolAppendix: true,
     pathPolicy: 'home-relative',
   },

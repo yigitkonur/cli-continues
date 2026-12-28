@@ -46,13 +46,16 @@ export function homeDir(): string {
 /**
  * Trim messages to a balanced tail: keep the last `maxCount` messages
  * but ensure at least one user message is included.
+ * `maxCount <= 0` means no limit (return all messages).
  * Used by multiple parsers for the handoff conversation section.
  */
 export function trimMessages(messages: ConversationMessage[], maxCount = 10): ConversationMessage[] {
+  if (maxCount <= 0 || messages.length <= maxCount) return messages;
+
   const tail = messages.slice(-maxCount);
   const hasUser = tail.some((m) => m.role === 'user');
 
-  if (hasUser || messages.length <= maxCount) return tail;
+  if (hasUser) return tail;
 
   // Include the last user message + everything after it, capped at maxCount
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -62,4 +65,43 @@ export function trimMessages(messages: ConversationMessage[], maxCount = 10): Co
   }
 
   return tail;
+}
+
+function estimateMessageTokens(message: ConversationMessage): number {
+  let chars = message.content.length;
+  for (const tc of message.toolCalls ?? []) {
+    chars += tc.name.length;
+    if (tc.arguments) chars += JSON.stringify(tc.arguments).length;
+    if (tc.result) chars += tc.result.length;
+  }
+  return Math.ceil(chars / 4);
+}
+
+/**
+ * Trim oldest messages so the kept tail stays within `maxTokens` (approx. 4 chars/token).
+ * `maxTokens <= 0` means no limit. Always keeps at least the most recent message.
+ */
+export function trimMessagesToTokenBudget(
+  messages: ConversationMessage[],
+  maxTokens: number,
+): { messages: ConversationMessage[]; droppedCount: number } {
+  if (maxTokens <= 0 || messages.length === 0) {
+    return { messages, droppedCount: 0 };
+  }
+
+  let used = 0;
+  let startIdx = messages.length;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const tokens = estimateMessageTokens(messages[i]);
+    if (startIdx < messages.length && used + tokens > maxTokens) {
+      break;
+    }
+    used += tokens;
+    startIdx = i;
+  }
+
+  return {
+    messages: messages.slice(startIdx),
+    droppedCount: startIdx,
+  };
 }

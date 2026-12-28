@@ -15,7 +15,7 @@ const PRESET_GUIDE: Record<PresetName, { typical: string; bestFor: string }> = {
   minimal: { typical: '~1k-2k tokens', bestFor: 'Quick skim / tight context' },
   standard: { typical: '~3k-8k tokens', bestFor: 'Balanced daily handoffs' },
   verbose: { typical: '~10k-25k tokens', bestFor: 'Complex debugging / richer tool output' },
-  full: { typical: 'up to ~125k+ tokens', bestFor: 'Full context / audits (confirms if >130k)' },
+  full: { typical: 'entire chat', bestFor: 'Full history / audits (confirms if >130k)' },
 };
 
 export function printPresetTable(): void {
@@ -29,8 +29,10 @@ export function printPresetTable(): void {
   for (const name of VALID_PRESETS) {
     const cfg = getPreset(name);
     const guide = PRESET_GUIDE[name];
+    const msgLabel = cfg.recentMessages === 0 ? 'all' : String(cfg.recentMessages);
+    const charsLabel = cfg.maxMessageChars === 0 ? 'unlimited' : cfg.maxMessageChars.toLocaleString();
     console.log(
-      `| ${name.padEnd(8)} | ${String(cfg.recentMessages).padStart(8)} | ${cfg.maxMessageChars.toLocaleString().padStart(13)} | ${guide.typical.padEnd(19)} | ${guide.bestFor.padEnd(39)} |`,
+      `| ${name.padEnd(8)} | ${msgLabel.padStart(8)} | ${charsLabel.padStart(13)} | ${guide.typical.padEnd(19)} | ${guide.bestFor.padEnd(39)} |`,
     );
   }
   console.log('\nExample: continues resume <id> --in <tool> --preset standard\n');
@@ -54,6 +56,7 @@ export async function resumeCommand(
     noOpen?: boolean;
     copy?: boolean;
     until?: string;
+    maxTokens?: string;
     native?: boolean;
   },
   context: { isTTY: boolean },
@@ -111,6 +114,16 @@ export async function resumeCommand(
       until = Number.parseInt(options.until, 10);
     }
 
+    let maxTokens: number | undefined;
+    if (options.maxTokens !== undefined) {
+      if (!/^\d+$/.test(options.maxTokens) || Number.parseInt(options.maxTokens, 10) < 1) {
+        console.error(chalk.red('Error:'), `--max-tokens must be a positive integer, got "${options.maxTokens}".`);
+        process.exitCode = 1;
+        return;
+      }
+      maxTokens = Number.parseInt(options.maxTokens, 10);
+    }
+
     const contextOptions = {
       preset: options.preset,
       configPath: options.configPath,
@@ -119,6 +132,7 @@ export async function resumeCommand(
       noOpen: options.open === false || options.noOpen === true,
       copy: options.copy,
       until,
+      maxTokens,
       native: options.native,
       isTTY: context.isTTY && !noTui,
     };

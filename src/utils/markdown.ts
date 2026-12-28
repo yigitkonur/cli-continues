@@ -70,7 +70,7 @@ function formatDuration(ms: number): string {
 }
 
 function truncateWithMarker(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
+  if (maxChars <= 0 || text.length <= maxChars) return text;
   return `${text.slice(0, maxChars)}\n\n[...${(text.length - maxChars).toLocaleString()} chars omitted]`;
 }
 
@@ -366,13 +366,15 @@ function renderRecentActivity(
   config: VerbosityConfig,
 ): string[] {
   const window = config.handoff.timelineWindow;
-  const messageWindow = Math.min(window, config.recentMessages);
+  const messageWindow =
+    window <= 0 ? config.recentMessages : config.recentMessages <= 0 ? window : Math.min(window, config.recentMessages);
   const events =
-    window <= 0
-      ? []
-      : timeline.length > 0
-        ? [...timeline].sort((left, right) => left.sequence - right.sequence).slice(-window)
-        : messagesToTimeline(messages.slice(-messageWindow));
+    timeline.length > 0
+      ? (() => {
+          const sorted = [...timeline].sort((left, right) => left.sequence - right.sequence);
+          return window <= 0 ? sorted : sorted.slice(-window);
+        })()
+      : messagesToTimeline(messageWindow <= 0 ? messages : messages.slice(-messageWindow));
 
   if (events.length === 0) return [];
 
@@ -386,7 +388,10 @@ function renderRecentActivity(
         lines.push('');
         if (event.content) {
           lines.push(
-            event.content.slice(0, config.maxMessageChars) + (event.content.length > config.maxMessageChars ? '…' : ''),
+            config.maxMessageChars <= 0
+              ? event.content
+              : event.content.slice(0, config.maxMessageChars) +
+                  (event.content.length > config.maxMessageChars ? '…' : ''),
           );
         }
         lines.push('');
