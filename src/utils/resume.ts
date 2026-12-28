@@ -17,7 +17,8 @@ import {
 } from './forward-flags.js';
 import { buildGitSnapshotMarkdown } from './git-snapshot.js';
 import { extractContext, saveContext } from './index.js';
-import { getSourceLabels, safePath } from './markdown.js';
+import { generateHandoffMarkdown, getSourceLabels, safePath } from './markdown.js';
+import { trimMessagesToTokenBudget } from './parser-helpers.js';
 import { IS_WINDOWS, WHICH_CMD } from './platform.js';
 
 export const CONTEXT_CONFIRM_THRESHOLD = 130_000;
@@ -34,6 +35,7 @@ export interface HandoffContextOptions {
   noOpen?: boolean;
   copy?: boolean;
   until?: number;
+  maxTokens?: number;
   native?: boolean;
   isTTY?: boolean;
 }
@@ -191,12 +193,36 @@ export async function crossToolResume(
   const adapter = adapters[target];
   if (!adapter) throw new UnknownSourceError(target);
 
-  const context = await extractContext(session, resolveHandoffConfig(contextOptions));
+  const resolvedConfig = resolveHandoffConfig(contextOptions);
+  const context = await extractContext(session, resolvedConfig);
   const cwd = launchCwd(session);
 
   if (contextOptions?.until && contextOptions.until > 0 && contextOptions.until < context.recentMessages.length) {
     context.recentMessages = context.recentMessages.slice(0, contextOptions.until);
     context.markdown += `\n\n> **Branched**: truncated to the first ${contextOptions.until} extracted message(s).\n`;
+  }
+
+  const effectiveMaxTokens = contextOptions?.maxTokens ?? resolvedConfig.maxTokens;
+  if (effectiveMaxTokens > 0) {
+    const budgeted = trimMessagesToTokenBudget(context.recentMessages, effectiveMaxTokens);
+    if (budgeted.droppedCount > 0) {
+      context.recentMessages = budgeted.messages;
+      context.markdown = generateHandoffMarkdown(
+        context.session,
+        context.recentMessages,
+        context.filesModified,
+        context.pendingTasks,
+        context.toolSummaries,
+        context.sessionNotes,
+        resolvedConfig,
+        mode,
+      );
+      if (!contextOptions?.debugPrompt) {
+        console.log(
+          `Token budget (~${effectiveMaxTokens.toLocaleString()}): dropped ${budgeted.droppedCount} oldest message(s), kept ${budgeted.messages.length}.`,
+        );
+      }
+    }
   }
 
   const gitSnapshot = buildGitSnapshotMarkdown(cwd);
