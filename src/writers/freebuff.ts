@@ -22,6 +22,25 @@ function formatClock(date: Date): string {
 }
 
 /**
+ * FNV-1a fingerprint identical to freebuff's `messageFingerprint`
+ * (packages/agent-runtime/src/conversation-summary.ts): the compaction
+ * summary's `anchor` must match a stored history message or the runtime
+ * discards the summary on resume.
+ */
+function messageFingerprint(message: { role: string; content: unknown }): string {
+  const toolCallId = (message as { toolCallId?: string }).toolCallId ?? '';
+  const text = [message.role, message.role === 'tool' ? toolCallId : '', JSON.stringify(message.content)].join(
+    String.fromCharCode(0),
+  );
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${(hash >>> 0).toString(16)}:${text.length}`;
+}
+
+/**
  * Create a brand-new Freebuff chat directory under ~/.config/manicode/projects/<slug>/chats/<iso-id>/.
  * Writes both chat-messages.json (TUI display) and run-state.json mainAgentState.messageHistory (LLM context).
  * Never modifies or overwrites existing chats.
@@ -38,14 +57,6 @@ export function writeFreebuffNativeSession(context: SessionContext): NativeWrite
   const title = context.session.summary || `Handoff from ${context.session.source}`;
   const compactSummary = context.sessionNotes?.compactSummary?.trim();
   const messages: Array<Record<string, unknown>> = [];
-  if (compactSummary) {
-    messages.push({
-      id: `user-${nowMs}-summary`,
-      variant: 'user',
-      content: `[Imported conversation summary]\n${compactSummary}`,
-      timestamp: formatClock(now),
-    });
-  }
 
   let reasoningEmitted = false;
   for (let idx = 0; idx < context.recentMessages.length; idx += 1) {
@@ -130,6 +141,20 @@ export function writeFreebuffNativeSession(context: SessionContext): NativeWrite
           directCreditsUsed: 0,
           lastActivityAt: nowMs,
           messageHistory,
+          // Native compaction slot (ConversationSummary in session-state.ts):
+          // staged on mainAgentState and applied by the runtime on the next
+          // request; chat-messages.json carries no compaction record.
+          ...(compactSummary && messageHistory.length > 0
+            ? {
+                compactionSummary: {
+                  id: crypto.randomUUID(),
+                  text: compactSummary,
+                  coveredMessages: messageHistory.length,
+                  anchor: messageFingerprint(messageHistory[messageHistory.length - 1]),
+                  createdAt: nowMs,
+                },
+              }
+            : {}),
           runId: crypto.randomUUID(),
           stepsRemaining: 25,
           subagents: [],

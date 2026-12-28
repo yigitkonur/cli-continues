@@ -20,10 +20,10 @@ handoff automatically for these targets unless `--no-native` is passed.
 | Harness        | Version    | Verification                                           | Text      | Tools     | User image | Tool image | PDF/docs | Audio | Video | Reasoning  | Compaction |
 |:-------------- |:---------- |:------------------------------------------------------ |:--------- |:--------- |:---------- |:---------- |:-------- |:----- |:----- |:---------- |:---------- |
 | Agentty (Xibe) | 0.9.84     | live TUI (`Ctrl+J` / `run --resume`)                   | preserved | preserved | —          | —          | —        | —     | —     | preserved  | dropped    |
-| Antigravity    | 1.6.4      | live TUI + `agy --no-server --resume <id> --print ""`  | preserved | preserved | —          | —          | —        | —     | —     | preserved¹ | preserved² |
+| Antigravity    | 1.6.4      | live TUI + `agy --no-server --resume <id> --print ""`  | preserved | preserved | —          | —          | —        | —     | —     | preserved¹ | preserved⁷ |
 | Codex          | 0.180.0    | live TUI (`codex resume <id>`)                         | preserved | preserved | —          | —          | —        | —     | —     | preserved  | preserved  |
 | Devin          | 3000.18.13 | live TUI (`devin -r <id>`) + `devin list --format json` | preserved | preserved | —         | —          | —        | —     | —     | preserved⁴ | preserved⁵ |
-| Freebuff       | 0.2.39     | live TUI (`freebuff --continue <id>`)                  | preserved | preserved | —          | —          | —        | —     | —     | preserved  | dropped    |
+| Freebuff       | 0.2.39     | live TUI (`freebuff --continue <id>`)                  | preserved | preserved | —          | —          | —        | —     | —     | preserved  | preserved⁶ |
 | JCode          | 1.11.7     | live TUI (`jcode --resume <id>`)                       | preserved | preserved | —          | —          | —        | —     | —     | preserved  | preserved³ |
 | Mistral Vibe   | 3.2.9      | live TUI (`vibe --resume <id>`, unified v1 minor 10)   | preserved | preserved | —          | —          | —        | —     | —     | preserved  | preserved² |
 | OpenCode       | 2.6.7      | live TUI + `opencode session export <id> --standalone` | preserved | preserved | —          | —          | —        | —     | —     | preserved  | preserved  |
@@ -33,7 +33,9 @@ handoff automatically for these targets unless `--no-native` is passed.
 ² Written in Vibe's native compaction shape: checkpoint-view chunk carries the `source: "injection"` opener + preserved user messages + `<compaction_summary>` closer, the projection chunk gets a `type: "checkpoint", kind: "compaction"` entry (`details.trigger: "imported"`), and `checkpoint.json` sets `compaction_count: 1`. Parser recovers the summary from `<compaction_summary>` in `manifest.checkpoint.chunks` (plus the legacy `[Imported conversation summary]` marker).  
 ³ Written as JCode's sibling `todos/<id>-plan.json` (`{ title: "Imported Summary", user_intention }`), which `src/parsers/jcode.ts` re-parses into `sessionNotes.compactSummary`.  
 ⁴ Emitted as `{ thinking, signature: "" }` on assistant nodes (matches `sessions.db` shape; provider cryptographic signature cannot be fabricated).  
-⁵ Emitted in Devin's native compaction shape: a `role: "system"` node with "You are continuing work from a previous conversation thread…" + `<summary>` + `<conversation_history>` sections, column metadata `{"summarized_from": …}`, and a `summaries/history_<id>.md` file; decoded back into `sessionNotes.compactSummary` by `src/parsers/devin.ts`.
+⁵ Emitted in Devin's native compaction shape: a `role: "system"` node with "You are continuing work from a previous conversation thread…" + `<summary>` + `<conversation_history>` sections, column metadata `{"summarized_from": …}`, and a `summaries/history_<id>.md` file; decoded back into `sessionNotes.compactSummary` by `src/parsers/devin.ts`.  
+⁶ Written to `run-state.json` → `sessionState.mainAgentState.compactionSummary` (`ConversationSummary`: `id`, `text`, `coveredMessages`, FNV-1a `anchor` matching the last history message, `createdAt`) — the same slot the runtime stages summaries into before applying them on the next request. `chat-messages.json` carries no compaction record in real Freebuff sessions. Parser reads it back from `run-state.json`.  
+⁷ Antigravity has no native compaction step type (real conversation DBs contain only step types 14/15/101/132, and session-migrate drops compaction as having no equivalent); the summary is emitted as a step-14 user payload so it reaches the model on resume.
 
 ## Remaining native writers (not installed locally)
 
