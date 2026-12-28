@@ -22,7 +22,7 @@ import { countDiffStats, extractStdoutTail, formatEditDiff, formatNewFileDiff } 
 import { findFiles, listSubdirectories, mapConcurrent } from '../utils/fs-helpers.js';
 import { getFileStats, readJsonlFile, scanJsonlFile, scanJsonlHead } from '../utils/jsonl.js';
 import { generateHandoffMarkdown, safePath } from '../utils/markdown.js';
-import { extractRepo, trimMessages, trimMessagesToTokenBudget } from '../utils/parser-helpers.js';
+import { extractRepo, parseTokenBudget, trimMessages, trimMessagesToTokenBudget } from '../utils/parser-helpers.js';
 import {
   type AnthropicMessage,
   extractAnthropicToolData,
@@ -752,6 +752,33 @@ describe('trimMessagesToTokenBudget', () => {
     expect(res.messages).toHaveLength(1);
     expect(res.droppedCount).toBe(1);
     expect(res.messages[0].content).toBe('b'.repeat(400));
+  });
+});
+
+describe('parseTokenBudget', () => {
+  it('parses plain integers and separators', () => {
+    expect(parseTokenBudget('80000')).toBe(80_000);
+    expect(parseTokenBudget('80,000')).toBe(80_000);
+    expect(parseTokenBudget('120_000')).toBe(120_000);
+    expect(parseTokenBudget(' 5000 ')).toBe(5_000);
+  });
+
+  it('parses k, m, and b suffixes (case-insensitive, decimals)', () => {
+    expect(parseTokenBudget('80k')).toBe(80_000);
+    expect(parseTokenBudget('80K')).toBe(80_000);
+    expect(parseTokenBudget('1M')).toBe(1_000_000);
+    expect(parseTokenBudget('1.5m')).toBe(1_500_000);
+    expect(parseTokenBudget('12.5k')).toBe(12_500);
+    expect(parseTokenBudget('1b')).toBe(1_000_000_000);
+  });
+
+  it('rejects invalid or non-positive values', () => {
+    expect(parseTokenBudget('0')).toBeNull();
+    expect(parseTokenBudget('0k')).toBeNull();
+    expect(parseTokenBudget('-10k')).toBeNull();
+    expect(parseTokenBudget('abc')).toBeNull();
+    expect(parseTokenBudget('')).toBeNull();
+    expect(parseTokenBudget('10x')).toBeNull();
   });
 });
 
