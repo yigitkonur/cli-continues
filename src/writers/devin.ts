@@ -144,7 +144,7 @@ export function writeDevinNativeSession(context: SessionContext): NativeWriteRes
       }
 
       const insertNode = db.prepare(
-        'INSERT INTO message_nodes(session_id, node_id, parent_node_id, chat_message, created_at, metadata) VALUES(?, ?, ?, ?, ?, NULL)',
+        'INSERT INTO message_nodes(session_id, node_id, parent_node_id, chat_message, created_at, metadata) VALUES(?, ?, ?, ?, ?, ?)',
       );
       const insertPrompt = hasPromptHistory
         ? db.prepare('INSERT INTO prompt_history(content, timestamp, session_id, is_shell) VALUES(?, ?, ?, 0)')
@@ -154,11 +154,11 @@ export function writeDevinNativeSession(context: SessionContext): NativeWriteRes
       let parentId: number | null = null;
       let clock = startSec;
 
-      const appendNode = (chatMessage: Record<string, unknown>, tsOverride?: Date): number => {
+      const appendNode = (chatMessage: Record<string, unknown>, tsOverride?: Date, nodeMeta?: string): number => {
         const observed = tsOverride ? Math.floor(tsOverride.getTime() / 1000) : clock;
         const created = Math.max(clock, observed);
         const currentId = nodeId;
-        insertNode.run(sessionId, currentId, parentId, JSON.stringify(chatMessage), created);
+        insertNode.run(sessionId, currentId, parentId, JSON.stringify(chatMessage), created, nodeMeta ?? null);
         parentId = currentId;
         nodeId += 1;
         clock = created + 1;
@@ -174,12 +174,36 @@ export function writeDevinNativeSession(context: SessionContext): NativeWriteRes
 
       const compactSummary = context.sessionNotes?.compactSummary?.trim();
       if (compactSummary) {
-        appendNode({
-          message_id: crypto.randomUUID(),
-          role: 'user',
-          content: `[Imported conversation summary]\n${compactSummary}`,
-          metadata: { is_user_input: false, continues_compaction: true },
-        });
+        // Native Devin compaction (observed in real sessions.db): a system node
+        // carrying "You are continuing work from a previous conversation
+        // thread..." plus <summary> and <conversation_history> sections, a
+        // history file under <cli>/summaries/, and column metadata
+        // {"summarized_from": <nodeId>}.
+        const summariesDir = path.join(path.dirname(dbPath), 'summaries');
+        fs.mkdirSync(summariesDir, { recursive: true });
+        const historyPath = path.join(summariesDir, `history_${sessionId}.md`);
+        fs.writeFileSync(historyPath, context.markdown, 'utf-8');
+
+        const historyXml = context.recentMessages
+          .filter((m) => m.content.trim())
+          .map((m) => `<${m.role}>\n${m.content}\n</${m.role}>`)
+          .join('\n');
+        const continuation =
+          'You are continuing work from a previous conversation thread. Below is a summary of the previous conversation thread:\n' +
+          `Full conversation history saved at ${historyPath}.\n` +
+          'Summary:\n' +
+          `<summary>\n${compactSummary}\n</summary>\n\n` +
+          `<conversation_history>\n${historyXml}\n</conversation_history>`;
+        appendNode(
+          {
+            message_id: crypto.randomUUID(),
+            role: 'system',
+            content: continuation,
+            metadata: {},
+          },
+          undefined,
+          JSON.stringify({ summarized_from: 1, num_tokens_preceding: null, is_system_prefix: null }),
+        );
       }
 
       let reasoningEmitted = false;

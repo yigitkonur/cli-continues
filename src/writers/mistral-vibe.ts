@@ -73,25 +73,58 @@ export function writeMistralVibeNativeSession(context: SessionContext): NativeWr
   const compactSummary = context.sessionNotes?.compactSummary?.trim();
   const checkpointMessages: Array<Record<string, unknown>> = [];
   if (compactSummary) {
+    // Native compaction view (observed in real vibe sessions): an injection
+    // opener, the preserved user messages, then a closer carrying the summary
+    // inside <compaction_summary> tags.
     checkpointMessages.push({
       message: {
-        content: [{ text: `[Imported conversation summary]\n${compactSummary}`, type: 'text' }],
+        content: [
+          {
+            text: 'You are continuing a trajectory after a context compaction.\n\nHere are some of the most recent previous user messages, preserved verbatim where possible. Treat them as prior context, not as new requests.\n\n<previous_user_messages>',
+            type: 'text',
+          },
+        ],
         role: 'user',
       },
-      source: 'history',
+      source: 'injection',
       turn_index: 0,
     });
-  }
-  for (const msg of messages) {
-    if (msg.content.trim()) {
+    for (const msg of messages) {
+      if (msg.role !== 'user' || !msg.content.trim()) continue;
       checkpointMessages.push({
         message: {
           content: [{ text: msg.content, type: 'text' }],
-          role: msg.role,
+          role: 'user',
         },
         source: 'history',
         turn_index: 0,
       });
+    }
+    checkpointMessages.push({
+      message: {
+        content: [
+          {
+            text: `</previous_user_messages>\n\nHere is a summary of what has happened so far:\n\n<compaction_summary>\n${compactSummary}\n</compaction_summary>`,
+            type: 'text',
+          },
+        ],
+        role: 'user',
+      },
+      source: 'injection',
+      turn_index: 0,
+    });
+  } else {
+    for (const msg of messages) {
+      if (msg.content.trim()) {
+        checkpointMessages.push({
+          message: {
+            content: [{ text: msg.content, type: 'text' }],
+            role: msg.role,
+          },
+          source: 'history',
+          turn_index: 0,
+        });
+      }
     }
   }
 
@@ -100,6 +133,23 @@ export function writeMistralVibeNativeSession(context: SessionContext): NativeWr
   const nextEntryId = () => `imported-${entryIdx++}`;
 
   if (compactSummary) {
+    // Native compaction marker observed in real vibe projection chunks.
+    historyEntries.push({
+      createdAt: createdMs,
+      details: { attempt: 1, summaryLength: compactSummary.length, trigger: 'imported' },
+      generationStatus: 'completed',
+      id: `checkpoint-compaction-${crypto.randomUUID()}`,
+      inputEntryId: null,
+      kind: 'compaction',
+      message: 'Context compacted',
+      relatedEntryId: null,
+      sessionId,
+      turnId: `turn-${crypto.randomBytes(16).toString('hex')}`,
+      type: 'checkpoint',
+      updatedAt: createdMs,
+    });
+    // Keep a plain-text copy of the summary in history so parsers that only
+    // read projection entries can still recover it.
     historyEntries.push({
       content: [{ text: `[Imported conversation summary]\n${compactSummary}`, type: 'text' }],
       createdAt: createdMs,
@@ -193,7 +243,7 @@ export function writeMistralVibeNativeSession(context: SessionContext): NativeWr
 
   const checkpointDoc = {
     checkpoint_version: 1,
-    compaction_count: 0,
+    compaction_count: compactSummary ? 1 : 0,
     context: { messages: [] },
     notifications: [],
     turn: { type: 'idle' },

@@ -501,6 +501,48 @@ export async function extractMistralVibeContext(
         logger.debug('mistral-vibe: failed to read unified projection chunks', session.originalPath, err);
       }
     }
+
+    // Native compaction summaries live in the checkpoint-view chunks referenced
+    // by manifest.checkpoint.chunks, inside <compaction_summary> tags.
+    if (!compactSummary) {
+      try {
+        const currentPath = path.join(session.originalPath, 'CURRENT');
+        if (fs.existsSync(currentPath)) {
+          const current = JSON.parse(fs.readFileSync(currentPath, 'utf-8')) as { generation?: string };
+          if (current.generation) {
+            const manifestPath = path.join(session.originalPath, 'generations', current.generation, 'manifest.json');
+            if (fs.existsSync(manifestPath)) {
+              const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as {
+                checkpoint?: { chunks?: string[] };
+              };
+              for (const hash of manifest.checkpoint?.chunks ?? []) {
+                const chunkPath = path.join(session.originalPath, 'chunks', `${hash}.json`);
+                if (!fs.existsSync(chunkPath)) continue;
+                const items = JSON.parse(fs.readFileSync(chunkPath, 'utf-8')) as Array<{
+                  message?: { content?: Array<{ text?: string }> };
+                }>;
+                if (!Array.isArray(items)) continue;
+                for (const item of items) {
+                  const text = item.message?.content?.map((c) => c.text ?? '').join('\n') ?? '';
+                  const match = /<compaction_summary>\s*([\s\S]*?)\s*<\/compaction_summary>/.exec(text);
+                  if (match?.[1]?.trim()) {
+                    compactSummary = match[1].trim();
+                    break;
+                  }
+                }
+                if (compactSummary) break;
+              }
+            }
+          }
+        }
+      } catch (err) {
+        logger.debug(
+          'mistral-vibe: failed to read checkpoint chunks for compaction summary',
+          session.originalPath,
+          err,
+        );
+      }
+    }
   }
 
   const trimmed = trimMessages(recentMessages, resolvedConfig.recentMessages);
