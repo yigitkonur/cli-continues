@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
 import type { NativeWriteResult } from './jcode.js';
+import { translateToolCallForTarget } from './tool-translator.js';
 
 function getTargetThreadsDir(): string {
   const explicitXibeThreads = process.env.XIBE_THREADS_DIR?.trim();
@@ -39,6 +40,21 @@ export function writeAgenttyNativeSession(context: SessionContext): NativeWriteR
   const offsets: bigint[] = [];
   let offset = 0n;
 
+  const compactSummary = context.sessionNotes?.compactSummary?.trim();
+  if (compactSummary) {
+    const summaryLine = {
+      id: crypto.randomBytes(8).toString('hex'),
+      role: 'user',
+      text: `[Imported conversation summary]\n${compactSummary}`,
+      timestamp: nowSec,
+      tool_calls: [],
+    };
+    const serialized = `${JSON.stringify(summaryLine)}\n`;
+    offsets.push(offset);
+    offset += BigInt(Buffer.byteLength(serialized, 'utf-8'));
+    lines.push(serialized);
+  }
+
   let reasoningEmitted = false;
   for (const msg of context.recentMessages) {
     let reasoningSummary: string | undefined;
@@ -48,13 +64,16 @@ export function writeAgenttyNativeSession(context: SessionContext): NativeWriteR
     }
     const toolCalls =
       msg.role === 'assistant' && msg.toolCalls?.length
-        ? msg.toolCalls.map((tc) => ({
-            id: tc.id || crypto.randomBytes(6).toString('hex'),
-            name: tc.name || 'unknown_tool',
-            args: tc.arguments ?? {},
-            ...(tc.result !== undefined ? { output: tc.result } : {}),
-            status: tc.success === false ? 'error' : 'completed',
-          }))
+        ? msg.toolCalls.map((tc) => {
+            const translated = translateToolCallForTarget(tc, 'agentty');
+            return {
+              id: translated.id || crypto.randomBytes(6).toString('hex'),
+              name: translated.name,
+              args: translated.arguments,
+              ...(translated.result !== undefined ? { output: translated.result } : {}),
+              status: translated.success === false ? 'error' : 'completed',
+            };
+          })
         : [];
     const lineObj: Record<string, unknown> = {
       id: crypto.randomBytes(8).toString('hex'),

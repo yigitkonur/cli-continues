@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
 import type { NativeWriteResult } from './jcode.js';
+import { translateToolCallForTarget } from './tool-translator.js';
 
 function getAntigravityCliConversationsDir(): string {
   const explicit = process.env.ANTIGRAVITY_CLI_HOME?.trim();
@@ -53,15 +54,79 @@ function openSqliteSync(dbPath: string): {
   return new DatabaseSync(dbPath);
 }
 
+function readDefaultProjectId(baseDir: string): string {
+  const projectFile = path.join(baseDir, 'cache', 'default_project_id.txt');
+  try {
+    if (fs.existsSync(projectFile)) {
+      const value = fs.readFileSync(projectFile, 'utf-8').trim();
+      if (value) return value;
+    }
+  } catch {
+    // Fall back to default-cli-project.
+  }
+  return 'default-cli-project';
+}
+
+function buildWorkspaceEntry(workspaceUri: string, branch?: string): Buffer {
+  const parts: Buffer[] = [fieldText(1, workspaceUri), fieldText(2, workspaceUri), fieldBytes(3, Buffer.alloc(0))];
+  if (branch?.trim()) {
+    parts.push(fieldText(4, branch.trim()));
+  }
+  return Buffer.concat(parts);
+}
+
+/**
+ * Update cache/last_conversations.json so `agy --continue` in `cwd` opens the
+ * brand-new native conversation instead of falling back to another/global session.
+ * Preserves existing key casing on Windows to avoid duplicate entries.
+ */
+function updateLastConversationsCache(baseDir: string, cwd: string, conversationId: string): void {
+  const cacheDir = path.join(baseDir, 'cache');
+  const cachePath = path.join(cacheDir, 'last_conversations.json');
+  try {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    let map: Record<string, string> = {};
+    if (fs.existsSync(cachePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          map = { ...(parsed as Record<string, string>) };
+        }
+      } catch {
+        // Ignore malformed cache file and rewrite with valid object.
+      }
+    }
+    let key = cwd;
+    if (process.platform === 'win32') {
+      const lower = cwd.toLowerCase();
+      const existingKey = Object.keys(map).find((k) => k.toLowerCase() === lower);
+      if (existingKey) key = existingKey;
+    }
+    map[key] = conversationId;
+    const tmpPath = `${cachePath}.${crypto.randomUUID()}.tmp`;
+    fs.writeFileSync(tmpPath, `${JSON.stringify(map, null, 2)}\n`, { encoding: 'utf-8', flag: 'wx' });
+    fs.renameSync(tmpPath, cachePath);
+  } catch {
+    // Best-effort cache update; leave the standalone DB intact.
+  }
+}
+
 /**
  * Create a brand-new standalone Antigravity CLI conversation SQLite DB
  * under $ANTIGRAVITY_CLI_HOME/conversations/<uuid>.db.
  * Schema & protobuf wire encoding for Antigravity CLI 1.6.x.
- * Inserts the new conversation's summary row into conversation_summaries.db (INSERT only; never modifies existing rows).
+ * Inserts the new conversation's summary row into conversation_summaries.db
+ * and updates cache/last_conversations.json so `agy --continue` resolves in `cwd`.
  */
 export function writeAntigravityNativeSession(context: SessionContext): NativeWriteResult {
   const conversationsDir = getAntigravityCliConversationsDir();
+  const baseDir = path.dirname(conversationsDir);
   fs.mkdirSync(conversationsDir, { recursive: true });
+
+  const cwd = path.resolve(context.session.cwd || process.cwd());
+  const workspaceUri = `file:///${cwd.replace(/\\/g, '/').replace(/^\/+/, '')}`;
+  const projectId = readDefaultProjectId(baseDir);
+  const wsEntry = buildWorkspaceEntry(workspaceUri, context.session.branch);
 
   const conversationId = crypto.randomUUID();
   let trajectoryId = crypto.randomUUID();
@@ -148,20 +213,22 @@ export function writeAntigravityNativeSession(context: SessionContext): NativeWr
       if (thinkingText) parts.push(fieldText(3, thinkingText));
       parts.push(fieldText(6, crypto.randomUUID()));
       for (const tc of toolCalls) {
-        const callId = tc.id || `call_${crypto.randomBytes(6).toString('hex')}`;
+        const translated = translateToolCallForTarget(tc, 'antigravity');
+        const callId = translated.id || `call_${crypto.randomBytes(6).toString('hex')}`;
         const toolEntry = Buffer.concat([
           fieldText(1, callId),
-          fieldText(2, tc.name || 'unknown_tool'),
-          fieldText(3, JSON.stringify(tc.arguments ?? {})),
+          fieldText(2, translated.name),
+          fieldText(3, JSON.stringify(translated.arguments)),
         ]);
         parts.push(fieldBytes(7, toolEntry));
       }
       emitStep(15, 20, Buffer.concat(parts));
 
       for (const tc of toolCalls) {
-        if (tc.result === undefined) continue;
+        const translated = translateToolCallForTarget(tc, 'antigravity');
+        if (translated.result === undefined) continue;
         const genericParts: Buffer[] = [];
-        for (const [k, v] of Object.entries(tc.arguments ?? {})) {
+        for (const [k, v] of Object.entries(translated.arguments)) {
           genericParts.push(
             fieldBytes(
               1,
@@ -169,22 +236,20 @@ export function writeAntigravityNativeSession(context: SessionContext): NativeWr
             ),
           );
         }
-        genericParts.push(fieldBytes(2, fieldText(1, tc.result)));
+        genericParts.push(fieldBytes(2, fieldText(1, translated.result)));
         emitStep(132, 140, Buffer.concat(genericParts));
       }
     }
 
-    const cwd = path.resolve(context.session.cwd || process.cwd());
-    const workspaceUri = `file:///${cwd.replace(/\\/g, '/').replace(/^\/+/, '')}`;
     const createdSec = Math.floor((context.session.createdAt?.getTime() ?? Date.now()) / 1000);
-    const wsEntry = Buffer.concat([fieldText(1, workspaceUri), fieldBytes(3, Buffer.alloc(0))]);
     const trajMeta = Buffer.concat([
       fieldBytes(1, wsEntry),
       fieldBytes(2, fieldVarint(1, createdSec)),
       fieldText(3, crypto.randomUUID()),
       fieldText(6, conversationId),
       fieldText(7, workspaceUri),
-      fieldText(18, 'default-cli-project'),
+      fieldText(18, projectId),
+      fieldVarint(25, 1),
     ]);
     db.prepare("INSERT INTO trajectory_metadata_blob(id,data) VALUES('main',?)").run(trajMeta);
   } finally {
@@ -193,11 +258,8 @@ export function writeAntigravityNativeSession(context: SessionContext): NativeWr
 
   // Register the brand-new conversation in conversation_summaries.db so `agy --resume <id>` discovers it.
   // Strictly INSERT of the new UUID only — never modifies or deletes any existing row.
-  const baseDir = path.dirname(conversationsDir);
   const summaryDbPath = path.join(baseDir, 'conversation_summaries.db');
   if (fs.existsSync(summaryDbPath)) {
-    const cwd = path.resolve(context.session.cwd || process.cwd());
-    const workspaceUri = `file:///${cwd.replace(/\\/g, '/').replace(/^\/+/, '')}`;
     const createdSec = Math.floor((context.session.createdAt?.getTime() ?? Date.now()) / 1000);
     const updatedSec = Math.floor((context.session.updatedAt?.getTime() ?? Date.now()) / 1000);
     const updatedAt = context.session.updatedAt ?? new Date();
@@ -218,14 +280,14 @@ export function writeAntigravityNativeSession(context: SessionContext): NativeWr
         return sum + (hasBody ? 1 : 0) + toolResults;
       }, 0);
 
-    const wsEntry = Buffer.concat([fieldText(1, workspaceUri), fieldBytes(3, Buffer.alloc(0))]);
     const trajMetaForSummary = Buffer.concat([
       fieldBytes(1, wsEntry),
       fieldBytes(2, fieldVarint(1, createdSec)),
       fieldText(3, crypto.randomUUID()),
       fieldText(6, conversationId),
       fieldText(7, workspaceUri),
-      fieldText(18, 'default-cli-project'),
+      fieldText(18, projectId),
+      fieldVarint(25, 1),
     ]);
     const rawSummary = Buffer.concat([
       fieldText(1, title),
@@ -263,7 +325,7 @@ export function writeAntigravityNativeSession(context: SessionContext): NativeWr
           JSON.stringify([workspaceUri]),
           'CASCADE_RUN_STATUS_IDLE',
           '',
-          'default-cli-project',
+          projectId,
           lastModified,
           lastUserIdx,
           'antigravity-cli',
@@ -289,6 +351,8 @@ export function writeAntigravityNativeSession(context: SessionContext): NativeWr
       // Best-effort cache append; leave the standalone DB and summary row intact.
     }
   }
+
+  updateLastConversationsCache(baseDir, cwd, conversationId);
 
   return { id: conversationId, path: dbPath };
 }

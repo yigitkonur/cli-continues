@@ -229,7 +229,9 @@ export async function crossToolResume(
     (contextOptions?.native === true || (contextOptions?.native !== false && isVerifiedNativeWriter(target)));
   if (useNative) {
     if (hasNativeWriter(target)) {
-      const created = writeNativeSession(target, context);
+      const nativeContext: SessionContext =
+        context.session.cwd === cwd ? context : { ...context, session: { ...context.session, cwd } };
+      const created = writeNativeSession(target, nativeContext);
       if (created) {
         console.log(`Created native ${adapter.label} session: ${created.id}`);
         console.log(`  Path: ${created.path}`);

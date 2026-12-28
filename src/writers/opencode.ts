@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
 import type { NativeWriteResult } from './jcode.js';
+import { translateToolCallForTarget } from './tool-translator.js';
 
 interface SqliteStatement {
   run(...params: unknown[]): void;
@@ -172,19 +173,20 @@ function insertIntoSqlite(dbPath: string, context: SessionContext, sessionId: st
             });
           }
           for (const tc of msg.toolCalls ?? []) {
-            const callId = tc.id || `call_${crypto.randomBytes(6).toString('hex')}`;
-            const status = tc.success === false ? 'error' : 'completed';
+            const translated = translateToolCallForTarget(tc, 'opencode');
+            const callId = translated.id || `call_${crypto.randomBytes(6).toString('hex')}`;
+            const status = translated.success === false ? 'error' : 'completed';
             const state: Record<string, unknown> =
               status === 'error'
                 ? {
                     status: 'error',
-                    input: tc.arguments ?? {},
-                    error: { type: 'ToolError', message: tc.result ?? 'Tool error' },
+                    input: translated.arguments,
+                    error: { type: 'ToolError', message: translated.result ?? 'Tool error' },
                   }
                 : {
                     status: 'completed',
-                    input: tc.arguments ?? {},
-                    content: [{ type: 'text', text: tc.result ?? '' }],
+                    input: translated.arguments,
+                    content: [{ type: 'text', text: translated.result ?? '' }],
                   };
             assistantParts.push({
               type: 'tool',
@@ -192,7 +194,7 @@ function insertIntoSqlite(dbPath: string, context: SessionContext, sessionId: st
               data: JSON.stringify({
                 type: 'tool',
                 id: callId,
-                name: tc.name || 'unknown_tool',
+                name: translated.name,
                 state,
                 time: { created: ts, completed: ts },
               }),

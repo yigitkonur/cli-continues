@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
 import type { NativeWriteResult } from './jcode.js';
+import { translateToolCallForTarget } from './tool-translator.js';
 
 function getManicodeHome(): string {
   const configured = process.env.MANICODE_HOME?.trim() || process.env.FREEBUFF_HOME?.trim();
@@ -36,17 +37,30 @@ export function writeFreebuffNativeSession(context: SessionContext): NativeWrite
   fs.mkdirSync(chatDir, { recursive: true });
 
   const title = context.session.summary || `Handoff from ${context.session.source}`;
+  const compactSummary = context.sessionNotes?.compactSummary?.trim();
+  const messages: Array<Record<string, unknown>> = [];
+  if (compactSummary) {
+    messages.push({
+      id: `user-${nowMs}-summary`,
+      variant: 'user',
+      content: `[Imported conversation summary]\n${compactSummary}`,
+      timestamp: formatClock(now),
+    });
+  }
+
   let reasoningEmitted = false;
-  const messages = context.recentMessages.map((msg, idx) => {
+  for (let idx = 0; idx < context.recentMessages.length; idx += 1) {
+    const msg = context.recentMessages[idx];
     const msgDate = msg.timestamp ?? now;
     const msgMs = msgDate.getTime() + idx;
     if (msg.role === 'user') {
-      return {
+      messages.push({
         id: `user-${msgMs}`,
         variant: 'user',
         content: msg.content,
         timestamp: formatClock(msgDate),
-      };
+      });
+      continue;
     }
     const blocks: Array<Record<string, unknown>> = [];
     if (!reasoningEmitted && context.sessionNotes?.reasoning?.length) {
@@ -61,23 +75,25 @@ export function writeFreebuffNativeSession(context: SessionContext): NativeWrite
       blocks.push({ type: 'text', content: msg.content, textType: 'text' });
     }
     for (const tc of msg.toolCalls ?? []) {
+      const translated = translateToolCallForTarget(tc, 'freebuff');
       blocks.push({
         type: 'tool',
-        toolName: tc.name || 'unknown_tool',
-        toolCallId: tc.id || `call_${msgMs}_${crypto.randomBytes(3).toString('hex')}`,
-        input: tc.arguments ?? {},
-        ...(tc.result !== undefined ? { output: tc.result } : {}),
+        toolName: translated.name,
+        toolCallId: translated.id || `call_${msgMs}_${crypto.randomBytes(3).toString('hex')}`,
+        input: translated.arguments,
+        ...(translated.result !== undefined ? { output: translated.result } : {}),
+        ...(translated.success === false ? { isError: true } : {}),
       });
     }
-    return {
+    messages.push({
       id: `ai-${msgMs}-${crypto.randomBytes(6).toString('hex')}`,
       variant: 'ai',
       content: '',
       blocks,
       timestamp: formatClock(msgDate),
       isComplete: true,
-    };
-  });
+    });
+  }
 
   const messageHistory = context.recentMessages.map((msg, idx) => ({
     role: msg.role,

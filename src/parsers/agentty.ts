@@ -298,6 +298,7 @@ export async function extractAgenttyContext(
 
   const recentMessages: ConversationMessage[] = [];
   const reasoningHighlights: string[] = [];
+  let compactSummary: string | undefined;
 
   for (const msg of messages) {
     const role = msg.role === 'user' || msg.role === 'assistant' ? msg.role : undefined;
@@ -305,19 +306,40 @@ export async function extractAgenttyContext(
     const timestamp =
       msg.timestamp !== undefined ? parseTimestamp(msg.timestamp, session.updatedAt.getTime()) : undefined;
 
-    if (role && text) {
-      recentMessages.push({ role, content: text, timestamp });
+    if (role === 'user' && /^\[Imported conversation summary\]\s*/i.test(text)) {
+      compactSummary = text.replace(/^\[Imported conversation summary\]\s*/i, '').trim();
+      continue;
     }
 
-    const reasoning = (msg.reasoning_summary ?? msg.thinking ?? '').trim();
-    if (reasoning.length > 20 && reasoningHighlights.length < 5) {
-      reasoningHighlights.push(reasoning.slice(0, 300));
-    }
-
+    const msgToolCalls: NonNullable<ConversationMessage['toolCalls']> = [];
     if (Array.isArray(msg.tool_calls)) {
       for (const tc of msg.tool_calls) {
         recordAgenttyToolCall(collector, tc);
+        if (tc.name?.trim()) {
+          const isError = typeof tc.status === 'string' && /error|fail|denied/iu.test(tc.status);
+          msgToolCalls.push({
+            name: tc.name.trim(),
+            ...(tc.id ? { id: tc.id } : {}),
+            arguments: parseToolArgs(tc.args),
+            ...(tc.output !== undefined ? { result: tc.output } : {}),
+            ...(tc.status !== undefined ? { success: !isError } : {}),
+          });
+        }
       }
+    }
+
+    if (role && (text || msgToolCalls.length > 0)) {
+      recentMessages.push({
+        role,
+        content: text,
+        timestamp,
+        ...(msgToolCalls.length > 0 ? { toolCalls: msgToolCalls } : {}),
+      });
+    }
+
+    const reasoning = (msg.reasoning_summary ?? msg.thinking ?? '').trim();
+    if (reasoning && reasoningHighlights.length < 10) {
+      reasoningHighlights.push(reasoning);
     }
   }
 
@@ -325,7 +347,12 @@ export async function extractAgenttyContext(
   const toolSummaries = collector.getSummaries();
   const filesModified = collector.getFilesModified();
   const sessionNotes: SessionNotes | undefined =
-    reasoningHighlights.length > 0 ? { reasoning: reasoningHighlights } : undefined;
+    reasoningHighlights.length > 0 || compactSummary
+      ? {
+          ...(reasoningHighlights.length > 0 ? { reasoning: reasoningHighlights } : {}),
+          ...(compactSummary ? { compactSummary } : {}),
+        }
+      : undefined;
 
   const markdown = generateHandoffMarkdown(
     session,

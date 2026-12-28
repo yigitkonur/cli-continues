@@ -14,6 +14,7 @@ import type {
   SessionContext,
   SessionNotes,
   SessionSource,
+  ToolCall,
   UnifiedSession,
 } from '../types/index.js';
 import { countDiffStats } from '../utils/diff.js';
@@ -1162,6 +1163,7 @@ function extractFromCliDbSteps(steps: CliDbStep[], config: VerbosityConfig, fall
   const pendingTasks: string[] = [];
   const reasoning: string[] = [];
   let compactSummary: string | undefined;
+  let pendingToolCalls: ToolCall[] = [];
 
   for (const step of steps) {
     const rawStrings = rawStringsFromStep(step);
@@ -1183,13 +1185,15 @@ function extractFromCliDbSteps(steps: CliDbStep[], config: VerbosityConfig, fall
       const text = structuredText ?? chooseCliText(strings);
       if (text) {
         if (/^\[Imported conversation summary\]\s*/i.test(text)) {
-          compactSummary = truncate(text.replace(/^\[Imported conversation summary\]\s*/i, ''), 500);
+          compactSummary = text.replace(/^\[Imported conversation summary\]\s*/i, '');
         } else {
           messages.push({ role: 'user', content: text, timestamp });
+          pendingToolCalls = [];
         }
       }
     } else if (step.stepType === 15) {
       let structuredText: string | undefined;
+      const stepToolCalls: ToolCall[] = [];
       if (topFields?.has(20)) {
         const planner = readLengthDelimitedFieldMap(topFields.get(20)![0]);
         const rawText = planner.get(1)?.[0];
@@ -1198,15 +1202,21 @@ function extractFromCliDbSteps(steps: CliDbStep[], config: VerbosityConfig, fall
         if (rawThinking) {
           const thinkingText = bytesToUtf8(rawThinking)?.trim();
           if (thinkingText && reasoning.length < 10) {
-            reasoning.push(truncate(thinkingText, 500));
+            reasoning.push(thinkingText);
           }
         }
         for (const rawTool of planner.get(7) ?? []) {
           const tcFields = readLengthDelimitedFieldMap(rawTool);
+          const id = tcFields.get(1)?.[0] ? bytesToUtf8(tcFields.get(1)![0])?.trim() : undefined;
           const name = tcFields.get(2)?.[0] ? bytesToUtf8(tcFields.get(2)![0])?.trim() : undefined;
           const argsStr = tcFields.get(3)?.[0] ? bytesToUtf8(tcFields.get(3)![0]) : undefined;
           if (!name) continue;
           const parsedArgs = argsStr ? parseToolArguments(argsStr) : undefined;
+          stepToolCalls.push({
+            name,
+            ...(id ? { id } : {}),
+            ...(parsedArgs ? { arguments: parsedArgs } : {}),
+          });
           if (parsedArgs) {
             summarizeCliToolPayload(name, parsedArgs, collector);
           } else {
@@ -1216,7 +1226,28 @@ function extractFromCliDbSteps(steps: CliDbStep[], config: VerbosityConfig, fall
       }
       const text =
         structuredText ?? chooseCliText(strings, (value) => /^(I|I'll|I will|Done|The|We|Node|Here|Let)/u.test(value));
-      if (text) messages.push({ role: 'assistant', content: text, timestamp });
+      if (text || stepToolCalls.length > 0) {
+        messages.push({
+          role: 'assistant',
+          content: text ?? '',
+          timestamp,
+          ...(stepToolCalls.length > 0 ? { toolCalls: stepToolCalls } : {}),
+        });
+        pendingToolCalls = [...stepToolCalls];
+      }
+    } else if (step.stepType === 132 && topFields?.has(140)) {
+      const generic = readLengthDelimitedFieldMap(topFields.get(140)![0]);
+      const resultWrapper = generic.get(2)?.[0];
+      if (resultWrapper) {
+        const resultInner = readLengthDelimitedFieldMap(resultWrapper);
+        const resultBytes = resultInner.get(1)?.[0];
+        const resultText = resultBytes ? bytesToUtf8(resultBytes) : undefined;
+        const targetCall = pendingToolCalls.shift();
+        if (targetCall && resultText !== undefined) {
+          targetCall.result = resultText;
+        }
+      }
+      continue;
     }
 
     for (const payload of objects) {
@@ -1981,7 +2012,7 @@ function extractPlannerMessage(
   const thinking = firstString(plannerResponse, ['thinking', 'thought', 'reasoning']);
   if (thinking) {
     sessionNotes.reasoning ??= [];
-    if (sessionNotes.reasoning.length < 10) sessionNotes.reasoning.push(truncate(thinking, 500));
+    if (sessionNotes.reasoning.length < 10) sessionNotes.reasoning.push(thinking);
   }
 
   const content = firstString(plannerResponse, ['modifiedResponse', 'response', 'textContent', 'content', 'text']);

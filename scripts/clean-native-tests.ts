@@ -130,6 +130,31 @@ function removeEntry(entry: NativeTestManifestEntry): void {
       }
     }
     stripProtobufEntry(path.join(baseDir, 'jetbox_summaries_proto.pb'), id);
+    const lastConvPath = path.join(baseDir, 'cache', 'last_conversations.json');
+    if (fs.existsSync(lastConvPath)) {
+      try {
+        const map = JSON.parse(fs.readFileSync(lastConvPath, 'utf8')) as Record<string, string>;
+        let changed = false;
+        for (const [k, v] of Object.entries(map)) {
+          if (v === id) {
+            if (entry.previousLastConversation && entry.previousLastConversation.key === k) {
+              map[k] = entry.previousLastConversation.id;
+            } else {
+              delete map[k];
+            }
+            changed = true;
+          }
+        }
+        if (changed) {
+          const tmp = `${lastConvPath}.clean.tmp`;
+          fs.writeFileSync(tmp, `${JSON.stringify(map, null, 2)}\n`, 'utf8');
+          fs.renameSync(tmp, lastConvPath);
+          console.log(`Restored Antigravity last_conversations.json for ${id}`);
+        }
+      } catch {
+        // Ignore malformed cache file.
+      }
+    }
     return;
   }
 

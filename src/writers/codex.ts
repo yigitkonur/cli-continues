@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
 import type { NativeWriteResult } from './jcode.js';
+import { translateToolCallForTarget } from './tool-translator.js';
 
 function getCodexHome(): string {
   const configured = process.env.CODEX_HOME?.trim();
@@ -99,25 +100,26 @@ export function writeCodexNativeSession(context: SessionContext): NativeWriteRes
         );
       }
       for (const tc of msg.toolCalls ?? []) {
-        const callId = tc.id || `call_${crypto.randomBytes(6).toString('hex')}`;
-        const toolName = tc.name === 'shell' ? 'exec_command' : tc.name || 'unknown_tool';
-        const args =
-          tc.name === 'shell' && tc.arguments && 'command' in tc.arguments && !('cmd' in tc.arguments)
-            ? { cmd: tc.arguments.command, ...tc.arguments }
-            : (tc.arguments ?? {});
+        const translated = translateToolCallForTarget(tc, 'codex');
+        const callId = translated.id || `call_${crypto.randomBytes(6).toString('hex')}`;
         lines.push(
           JSON.stringify({
             timestamp,
             type: 'response_item',
-            payload: { type: 'function_call', name: toolName, call_id: callId, arguments: JSON.stringify(args) },
+            payload: {
+              type: 'function_call',
+              name: translated.name,
+              call_id: callId,
+              arguments: JSON.stringify(translated.arguments),
+            },
           }),
         );
-        if (tc.result !== undefined) {
+        if (translated.result !== undefined) {
           lines.push(
             JSON.stringify({
               timestamp,
               type: 'response_item',
-              payload: { type: 'function_call_output', call_id: callId, output: tc.result },
+              payload: { type: 'function_call_output', call_id: callId, output: translated.result },
             }),
           );
         }

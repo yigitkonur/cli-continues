@@ -381,7 +381,7 @@ function buildConversation(chain: DevinMessageNodeRow[], config: VerbosityConfig
 
   const attachResult = (resultText: string): void => {
     const pending = pendingCalls.shift();
-    if (pending) pending.toolCall.result = truncate(resultText, 500);
+    if (pending) pending.toolCall.result = resultText;
   };
 
   for (const node of chain) {
@@ -395,7 +395,7 @@ function buildConversation(chain: DevinMessageNodeRow[], config: VerbosityConfig
       const text = (chat.content ?? '').trim();
       const meta = (chat as unknown as { metadata?: Record<string, unknown> }).metadata;
       if (meta?.continues_compaction === true && text) {
-        compactSummary = truncate(text.replace(/^\[Imported conversation summary\]\s*/i, ''), 500);
+        compactSummary = text.replace(/^\[Imported conversation summary\]\s*/i, '');
         continue;
       }
       if (!text || isSystemContent(text)) continue;
@@ -421,7 +421,7 @@ function buildConversation(chain: DevinMessageNodeRow[], config: VerbosityConfig
           ? rawThinking.thinking.trim()
           : '';
     if (thinkingText && reasoning.length < 10) {
-      reasoning.push(truncate(thinkingText, 500));
+      reasoning.push(thinkingText);
     }
 
     const text = (chat.content ?? '').trim();
