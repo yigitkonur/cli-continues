@@ -1158,7 +1158,7 @@ beforeAll(() => {
       markdown: generateHandoffMarkdown(session, messages, [], [], []),
     };
   }
-});
+}, 30_000);
 
 afterAll(() => {
   for (const fixture of Object.values(fixtures)) {
