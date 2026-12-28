@@ -130,7 +130,23 @@ export function writeFreebuffNativeSession(context: SessionContext): NativeWrite
     path.join(chatDir, 'run-state.json'),
     JSON.stringify({
       sessionState: {
-        fileContext: { projectRoot: cwd, cwd, fileTree: [] },
+        fileContext: {
+          projectRoot: cwd,
+          cwd,
+          fileTree: [],
+          fileTokenScores: {},
+          tokenCallers: {},
+          knowledgeFiles: {},
+          userKnowledgeFiles: {},
+          agentTemplates: {},
+          customToolDefinitions: {},
+          skills: {},
+          includeHomeSkills: false,
+          gitChanges: {},
+          changesSinceLastChat: {},
+          shellConfigFiles: {},
+          systemInfo: {},
+        },
         mainAgentState: {
           agentId: 'main-agent',
           agentType: 'base3-free',
@@ -159,7 +175,7 @@ export function writeFreebuffNativeSession(context: SessionContext): NativeWrite
           stepsRemaining: 25,
           subagents: [],
           systemPrompt: '',
-          toolDefinitions: [],
+          toolDefinitions: {},
         },
       },
     }),

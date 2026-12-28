@@ -182,7 +182,7 @@ export function writeDevinNativeSession(context: SessionContext): NativeWriteRes
         const summariesDir = path.join(path.dirname(dbPath), 'summaries');
         fs.mkdirSync(summariesDir, { recursive: true });
         const historyPath = path.join(summariesDir, `history_${sessionId}.md`);
-        fs.writeFileSync(historyPath, context.markdown, 'utf-8');
+        fs.writeFileSync(historyPath, context.markdown, { encoding: 'utf-8', flag: 'wx' });
 
         const historyXml = context.recentMessages
           .filter((m) => m.content.trim())
