@@ -7,7 +7,7 @@ import { getPreset, loadConfig } from '../config/index.js';
 import { ToolNotAvailableError, UnknownSourceError } from '../errors.js';
 import { logger } from '../logger.js';
 import { ALL_TOOLS, adapters } from '../parsers/registry.js';
-import type { SessionContext, SessionSource, UnifiedSession } from '../types/index.js';
+import { type SessionContext, type SessionSource, TOOL_NAME_ALIASES, type UnifiedSession } from '../types/index.js';
 import { hasNativeWriter, isVerifiedNativeWriter, writeNativeSession } from '../writers/index.js';
 import {
   type ForwardResolution,
@@ -44,8 +44,13 @@ export interface HandoffContextOptions {
  */
 export function configuredToolArgs(tool: SessionSource): string[] {
   // ponytail: whitespace split, no quoting; add a shell-words parser if someone needs spaces inside an arg
-  const raw = process.env[`CONTINUES_${tool.toUpperCase().replace(/-/g, '_')}_ARGS`]?.trim();
-  return raw ? raw.split(/\s+/) : [];
+  // Aliases (e.g. XIBE for agentty) are honoured alongside the canonical name.
+  const names = [tool, ...Object.keys(TOOL_NAME_ALIASES).filter((alias) => TOOL_NAME_ALIASES[alias] === tool)];
+  for (const name of names) {
+    const raw = process.env[`CONTINUES_${name.toUpperCase().replace(/-/g, '_')}_ARGS`]?.trim();
+    if (raw) return raw.split(/\s+/);
+  }
+  return [];
 }
 
 export function getToolBinaryCandidates(tool: SessionSource): string[] {

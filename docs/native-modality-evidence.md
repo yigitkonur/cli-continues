@@ -19,7 +19,7 @@ handoff automatically for these targets unless `--no-native` is passed.
 
 | Harness        | Version    | Verification                                           | Text      | Tools     | User image | Tool image | PDF/docs | Audio | Video | Reasoning  | Compaction |
 |:-------------- |:---------- |:------------------------------------------------------ |:--------- |:--------- |:---------- |:---------- |:-------- |:----- |:----- |:---------- |:---------- |
-| Agentty (Xibe) | 0.9.84     | live TUI (`Ctrl+J` / `run --resume`)                   | preserved | preserved | —          | —          | —        | —     | —     | preserved  | dropped    |
+| Agentty (Xibe) | 0.9.84     | live TUI (`Ctrl+J` / `run --resume`)                   | preserved | preserved | —          | —          | —        | —     | —     | preserved  | preserved⁸ |
 | Antigravity    | 1.6.4      | live TUI + `agy --no-server --resume <id> --print ""`  | preserved | preserved | —          | —          | —        | —     | —     | preserved¹ | preserved⁷ |
 | Codex          | 0.180.0    | live TUI (`codex resume <id>`)                         | preserved | preserved | —          | —          | —        | —     | —     | preserved  | preserved  |
 | Devin          | 3000.18.13 | live TUI (`devin -r <id>`) + `devin list --format json` | preserved | preserved | —         | —          | —        | —     | —     | preserved⁴ | preserved⁵ |
@@ -35,7 +35,8 @@ handoff automatically for these targets unless `--no-native` is passed.
 ⁴ Emitted as `{ thinking, signature: "" }` on assistant nodes (matches `sessions.db` shape; provider cryptographic signature cannot be fabricated).  
 ⁵ Emitted in Devin's native compaction shape: a `role: "system"` node with "You are continuing work from a previous conversation thread…" + `<summary>` + `<conversation_history>` sections, column metadata `{"summarized_from": …}`, and a `summaries/history_<id>.md` file; decoded back into `sessionNotes.compactSummary` by `src/parsers/devin.ts`.  
 ⁶ Written to `run-state.json` → `sessionState.mainAgentState.compactionSummary` (`ConversationSummary`: `id`, `text`, `coveredMessages`, FNV-1a `anchor` matching the last history message, `createdAt`) — the same slot the runtime stages summaries into before applying them on the next request. `chat-messages.json` carries no compaction record in real Freebuff sessions. Parser reads it back from `run-state.json`.  
-⁷ Antigravity has no native compaction step type (real conversation DBs contain only step types 14/15/101/132, and session-migrate drops compaction as having no equivalent); the summary is emitted as a step-14 user payload so it reaches the model on resume.
+⁷ Written as Antigravity's native compaction step (found by decoding real `agy 1.6.x` conversation DBs): `step_type = 23`, `status = 3`, payload `field 30` = CompactionStep `{5: "<summary>…</summary>", 12: own step idx}` (field 11 chains to the previous compaction idx, field 1 is the sequence number, field 14 carries preserved artifacts). `src/parsers/antigravity.ts` recovers the summary from `field 30 → field 5`. Failed `/compact` attempts appear as type-23 steps with `status = 5` and no payload.
+⁸ Written in Xibe's native wire-only compaction shape: `<id>.meta.json` gains `compactions: [{up_to_index, summary, created_at}]` (latest record replaces `messages[0..up_to_index)` with a synthetic user message on the provider request; `tokens_before`/`tokens_after` omitted when unmeasured). A leading `[Imported conversation summary]` placeholder line is kept so readers that ignore `compactions` still see the summary; the parser prefers the native record and falls back to the marker.
 
 ## Remaining native writers (not installed locally)
 
@@ -99,8 +100,8 @@ Measured on Windows with `bun run scripts/test-native-writers.ts` (injecting
 | `devin`        | Yes       | Yes        | preserved | preserved | preserved | preserved  |
 | `mistral-vibe` | Yes       | Yes        | preserved | preserved | preserved | preserved  |
 | `jcode`        | Yes       | Yes        | preserved | preserved | preserved | preserved  |
-| `agentty`      | Yes       | Yes        | preserved | preserved | preserved | dropped    |
-| `freebuff`     | Yes       | Yes        | preserved | preserved | preserved | dropped    |
+| `agentty`      | Yes       | Yes        | preserved | preserved | preserved | preserved  |
+| `freebuff`     | Yes       | Yes        | preserved | preserved | preserved | preserved  |
 
 ## Reproducing & cleaning up
 

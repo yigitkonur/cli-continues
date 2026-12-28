@@ -43,6 +43,12 @@ function getAgenttyThreadsDirs(): string[] {
   return [...dirs];
 }
 
+interface AgenttyCompactionRecord {
+  up_to_index?: number;
+  summary?: string;
+  created_at?: number | string;
+}
+
 interface AgenttyThreadMeta {
   id?: string;
   title?: string;
@@ -50,6 +56,7 @@ interface AgenttyThreadMeta {
   model?: string;
   created_at?: number | string;
   updated_at?: number | string;
+  compactions?: AgenttyCompactionRecord[];
 }
 
 interface AgenttyToolCall {
@@ -78,6 +85,7 @@ interface AgenttyLegacyThread {
   created_at?: number | string;
   updated_at?: number | string;
   messages?: AgenttyMessage[];
+  compactions?: AgenttyCompactionRecord[];
 }
 
 function parseTimestamp(value: number | string | undefined, fallbackMs: number): Date {
@@ -289,12 +297,22 @@ export async function extractAgenttyContext(
   const collector = new SummaryCollector(resolvedConfig);
 
   let messages: AgenttyMessage[] = [];
+  let compactionRecords: AgenttyCompactionRecord[] | undefined;
   if (session.originalPath.endsWith('.jsonl')) {
     messages = await readJsonlFile<AgenttyMessage>(session.originalPath);
+    const meta = await readJsonSafe<AgenttyThreadMeta>(session.originalPath.replace(/\.jsonl$/u, '.meta.json'));
+    compactionRecords = meta?.compactions;
   } else {
     const legacy = await readJsonSafe<AgenttyLegacyThread>(session.originalPath);
     messages = Array.isArray(legacy?.messages) ? legacy.messages : [];
+    compactionRecords = legacy?.compactions;
   }
+  // Xibe keeps compaction wire-only in meta: the LATEST record's summary
+  // replaces messages[0..up_to_index) on the provider request.
+  const nativeCompaction = compactionRecords
+    ?.filter((r) => typeof r.summary === 'string' && r.summary.trim())
+    .at(-1)
+    ?.summary?.trim();
 
   const recentMessages: ConversationMessage[] = [];
   const reasoningHighlights: string[] = [];
@@ -346,6 +364,7 @@ export async function extractAgenttyContext(
   const trimmed = trimMessages(recentMessages, resolvedConfig.recentMessages);
   const toolSummaries = collector.getSummaries();
   const filesModified = collector.getFilesModified();
+  compactSummary = nativeCompaction ?? compactSummary;
   const sessionNotes: SessionNotes | undefined =
     reasoningHighlights.length > 0 || compactSummary
       ? {

@@ -1234,14 +1234,15 @@ register({
   color: chalk.hex('#8B5CF6'),
   storagePath: '~/.agentty/threads/ (or ~/.xibe/threads/)',
   envVar: 'AGENTTY_HOME',
-  extraEnvVars: ['AGENTTY_THREADS_DIR', 'XIBE_HOME'],
+  extraEnvVars: ['AGENTTY_THREADS_DIR', 'XIBE_HOME', 'XIBE_THREADS_DIR'],
   binaryName: 'agentty',
   binaryFallbacks: ['xibe'],
   parseSessions: parseAgenttySessions,
   extractContext: extractAgenttyContext,
   nativeResumeArgs: () => [],
   crossToolArgs: () => [],
-  resumeCommandDisplay: (s) => `agentty  # press Ctrl+J for ${s.id} (or: agentty run --resume ${s.id} "<prompt>")`,
+  resumeCommandDisplay: (s) =>
+    `agentty (or xibe)  # press Ctrl+J for ${s.id} (or: xibe run --resume ${s.id} "<prompt>")`,
   mapHandoffFlags: mapAgenttyFlags,
 });
 

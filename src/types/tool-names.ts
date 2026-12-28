@@ -45,6 +45,20 @@ export function isSessionSource(value: string): value is SessionSource {
   return (TOOL_NAMES as readonly string[]).includes(value);
 }
 
+/**
+ * Accepted alternate names for a canonical SessionSource.
+ * Agentty was renamed to Xibe — both spellings resolve to the same adapter,
+ * storage dirs, and binary candidates (`agentty` → `xibe` fallback).
+ */
+export const TOOL_NAME_ALIASES: Readonly<Record<string, SessionSource>> = Object.freeze({
+  xibe: 'agentty',
+});
+
+/** Resolve a user-supplied tool name (canonical or alias) to its SessionSource. */
+export function resolveToolNameAlias(value: string): string {
+  return TOOL_NAME_ALIASES[value] ?? value;
+}
+
 // ── Canonical Tool Name Sets ────────────────────────────────────────────────
 // Used by all parsers to classify tool invocations consistently.
 // Each set contains all known aliases for a tool category across every CLI.

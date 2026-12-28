@@ -194,7 +194,14 @@ export function writeAntigravityNativeSession(context: SessionContext): NativeWr
 
     const compactSummary = context.sessionNotes?.compactSummary?.trim();
     if (compactSummary) {
-      emitStep(14, 19, fieldText(2, `[Imported conversation summary]\n${compactSummary}`));
+      // Native compaction record (verified in agy 1.6.x conversation DBs):
+      // step_type 23, status 3, payload field 30 = CompactionStep
+      // {5: "<summary>…</summary>", 12: own step idx, 11: previous compaction idx}.
+      const compactionPayload = Buffer.concat([
+        fieldText(5, `<summary>\n${compactSummary}\n</summary>`),
+        fieldVarint(12, idx),
+      ]);
+      emitStep(23, 30, compactionPayload);
     }
 
     let reasoningEmitted = false;

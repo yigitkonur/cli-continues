@@ -177,4 +177,22 @@ describe('Agentty parser', () => {
       'Checked login.ts and verified that token expiry validation was missing.',
     );
   });
+
+  it('reads native Xibe compactions records from <id>.meta.json', async () => {
+    const fixture = createAgenttyFixture();
+    tempDirs.push(fixture.root);
+    vi.stubEnv('AGENTTY_HOME', fixture.root);
+
+    const metaPath = path.join(fixture.root, 'threads', '0123456789abcdef.meta.json');
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as Record<string, unknown>;
+    meta.compactions = [
+      { up_to_index: 4, summary: 'Earlier summary', created_at: 1700000000 },
+      { up_to_index: 9, summary: 'Latest wire-only summary', created_at: 1700000100 },
+    ];
+    fs.writeFileSync(metaPath, JSON.stringify(meta));
+
+    const sessions = await parseAgenttySessions();
+    const ctx = await extractAgenttyContext(sessions[0]);
+    expect(ctx.sessionNotes?.compactSummary).toBe('Latest wire-only summary');
+  });
 });

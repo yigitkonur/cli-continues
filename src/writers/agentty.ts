@@ -40,7 +40,12 @@ export function writeAgenttyNativeSession(context: SessionContext): NativeWriteR
   let offset = 0n;
 
   const compactSummary = context.sessionNotes?.compactSummary?.trim();
+  let compactions: Array<Record<string, unknown>> | undefined;
   if (compactSummary) {
+    // Native Xibe compaction: a wire-only CompactionRecord in <id>.meta.json
+    // replaces messages[0..up_to_index) with a synthetic user message carrying
+    // `summary` on the provider request. The placeholder line below keeps the
+    // summary visible to readers that ignore `compactions`; Xibe substitutes it.
     const summaryLine = {
       id: crypto.randomBytes(8).toString('hex'),
       role: 'user',
@@ -52,6 +57,7 @@ export function writeAgenttyNativeSession(context: SessionContext): NativeWriteR
     offsets.push(offset);
     offset += BigInt(Buffer.byteLength(serialized, 'utf-8'));
     lines.push(serialized);
+    compactions = [{ up_to_index: 1, summary: compactSummary, created_at: nowSec }];
   }
 
   let reasoningEmitted = false;
@@ -101,6 +107,7 @@ export function writeAgenttyNativeSession(context: SessionContext): NativeWriteR
     title,
     updated_at: nowSec,
     workspace,
+    ...(compactions ? { compactions } : {}),
     ...(context.session.model ? { model: context.session.model } : {}),
   };
 

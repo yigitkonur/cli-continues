@@ -25,6 +25,7 @@ import { uninstallCommand } from './commands/uninstall.js';
 import { updateCommand } from './commands/update.js';
 import { logger, setLogLevel } from './logger.js';
 import { ALL_TOOLS, adapters, SOURCE_HELP } from './parsers/registry.js';
+import { TOOL_NAME_ALIASES } from './types/index.js';
 import { maybeScheduleAutoUpdate } from './utils/auto-update.js';
 
 function splitTailArgs(args: string[]): { commandArgs: string[]; tailArgs: string[] } {
@@ -355,6 +356,22 @@ for (const tool of ALL_TOOLS) {
         return;
       }
       await resumeBySource(tool, Number.parseInt(n, 10));
+    });
+}
+
+// Alias quick-resume commands (e.g. `xibe` → agentty adapter)
+for (const [alias, canonical] of Object.entries(TOOL_NAME_ALIASES)) {
+  const adapter = adapters[canonical];
+  program
+    .command(`${alias} [n]`)
+    .description(`Alias for ${canonical}: resume Nth newest ${adapter.label} session (default: 1)`)
+    .action(async (n = '1') => {
+      if (!/^\d+$/.test(n) || Number.parseInt(n, 10) < 1) {
+        console.error(`Error: expected a positive integer session index (>= 1), got "${n}".`);
+        process.exitCode = 1;
+        return;
+      }
+      await resumeBySource(canonical, Number.parseInt(n, 10));
     });
 }
 

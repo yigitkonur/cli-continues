@@ -9,7 +9,7 @@ import ora from 'ora';
 import type { VerbosityConfig } from '../config/index.js';
 import { getPreset, loadConfig } from '../config/index.js';
 import { ALL_TOOLS, adapters } from '../parsers/registry.js';
-import type { SessionSource, UnifiedSession } from '../types/index.js';
+import { resolveToolNameAlias, type SessionSource, type UnifiedSession } from '../types/index.js';
 import { getAllSessions, getSessionsBySource } from '../utils/index.js';
 
 /**
@@ -30,9 +30,10 @@ export async function dumpCommand(
 ): Promise<void> {
   let spinner: ReturnType<typeof ora> | null = null;
   try {
-    // Validate source
-    const isAll = sourceOrAll === 'all';
-    if (!isAll && !ALL_TOOLS.includes(sourceOrAll as SessionSource)) {
+    // Validate source (aliases like `xibe` resolve to their canonical tool)
+    const resolvedSource = resolveToolNameAlias(sourceOrAll);
+    const isAll = resolvedSource === 'all';
+    if (!isAll && !ALL_TOOLS.includes(resolvedSource as SessionSource)) {
       console.error(chalk.red(`Invalid source: ${sourceOrAll}`));
       console.error(chalk.gray(`Valid sources: all, ${ALL_TOOLS.join(', ')}`));
       process.exitCode = 1;
@@ -46,7 +47,7 @@ export async function dumpCommand(
     if (isAll) {
       sessions = await getAllSessions(options.rebuild);
     } else {
-      sessions = await getSessionsBySource(sourceOrAll as SessionSource, options.rebuild);
+      sessions = await getSessionsBySource(resolvedSource as SessionSource, options.rebuild);
     }
 
     if (spinner) spinner.stop();

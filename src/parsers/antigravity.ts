@@ -1175,9 +1175,24 @@ function extractFromCliDbSteps(steps: CliDbStep[], config: VerbosityConfig, fall
 
     const topFields = step.payload ? readLengthDelimitedFieldMap(step.payload) : undefined;
 
-    if (step.stepType === 14 || step.stepType === 23) {
+    if (step.stepType === 23) {
+      // Native compaction step: payload field 30 = CompactionStep {5: "<summary>…</summary>"}.
+      const compaction = topFields?.get(30)?.[0];
+      if (compaction) {
+        const inner = readLengthDelimitedFieldMap(compaction);
+        const raw = inner.get(5)?.[0];
+        const text = raw ? bytesToUtf8(raw)?.trim() : undefined;
+        if (text) {
+          const match = text.match(/^<summary>\s*([\s\S]*?)\s*<\/summary>\s*$/u);
+          compactSummary = (match ? match[1] : text).trim() || compactSummary;
+        }
+      }
+      continue;
+    }
+
+    if (step.stepType === 14) {
       let structuredText: string | undefined;
-      if (step.stepType === 14 && topFields?.has(19)) {
+      if (topFields?.has(19)) {
         const inner = readLengthDelimitedFieldMap(topFields.get(19)![0]);
         const raw = inner.get(2)?.[0];
         if (raw) structuredText = bytesToUtf8(raw)?.trim() || undefined;
