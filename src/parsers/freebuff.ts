@@ -42,6 +42,16 @@ interface FreebuffRunState {
       projectRoot?: string;
       cwd?: string;
     };
+    mainAgentState?: {
+      compactionSummary?: {
+        id?: string;
+        text?: string;
+        coveredMessages?: number;
+        anchor?: string;
+        contextTokens?: number;
+        createdAt?: number;
+      };
+    };
   };
 }
 
@@ -243,14 +253,20 @@ export async function extractFreebuffContext(
   const collector = new SummaryCollector(resolvedConfig);
 
   const messagesPath = path.join(session.originalPath, 'chat-messages.json');
-  const messages = (await readJsonSafe<FreebuffMessage[]>(messagesPath)) ?? [];
+  const [messages, runState] = await Promise.all([
+    readJsonSafe<FreebuffMessage[]>(messagesPath),
+    readJsonSafe<FreebuffRunState>(path.join(session.originalPath, 'run-state.json')),
+  ]);
+  const msgList = messages ?? [];
 
   const recentMessages: ConversationMessage[] = [];
   const pendingTasks: string[] = [];
   const reasoningHighlights: string[] = [];
-  let compactSummary: string | undefined;
+  // Native compaction lives in run-state.json mainAgentState.compactionSummary
+  // (ConversationSummary), staged until the runtime applies it on next request.
+  let compactSummary = runState?.sessionState?.mainAgentState?.compactionSummary?.text?.trim() || undefined;
 
-  for (const msg of messages) {
+  for (const msg of msgList) {
     const role: 'user' | 'assistant' | undefined =
       msg.variant === 'user' || msg.role === 'user'
         ? 'user'
