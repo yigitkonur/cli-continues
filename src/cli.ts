@@ -228,7 +228,7 @@ program
   .option('--no-open', 'Write the handoff file without launching the target tool')
   .option('--copy', 'Copy the handoff prompt to the clipboard')
   .option('--until <n>', 'Branch/fork by keeping only the first N extracted messages')
-  .option('--max-tokens <n>', 'Trim oldest messages to fit within an approximate token budget')
+  .option('--max-tokens <n>', 'Trim oldest messages to fit within a token budget (e.g. 80000, 80k, 1m)')
   .option('--native', 'Create a brand-new native session in the target tool (default for verified writers)')
   .option('--no-native', 'Force markdown handoff instead of automatic native session creation')
   .option('--no-tui', 'Disable interactive prompts')

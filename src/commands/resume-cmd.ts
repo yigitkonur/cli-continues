@@ -6,6 +6,7 @@ import { formatSessionColored } from '../display/format.js';
 import { isSessionSource, resolveToolNameAlias, type SessionSource, TOOL_NAMES } from '../types/index.js';
 import type { HandoffForwardingOptions } from '../utils/forward-flags.js';
 import { findSession, formatSession, getAllSessions } from '../utils/index.js';
+import { parseTokenBudget } from '../utils/parser-helpers.js';
 import { enterSessionDir, getResumeCommand, resolveCrossToolForwarding, resume } from '../utils/resume.js';
 import { selectTargetTool, showForwardingWarnings } from './_shared.js';
 
@@ -116,12 +117,16 @@ export async function resumeCommand(
 
     let maxTokens: number | undefined;
     if (options.maxTokens !== undefined) {
-      if (!/^\d+$/.test(options.maxTokens) || Number.parseInt(options.maxTokens, 10) < 1) {
-        console.error(chalk.red('Error:'), `--max-tokens must be a positive integer, got "${options.maxTokens}".`);
+      const parsed = parseTokenBudget(options.maxTokens);
+      if (parsed === null) {
+        console.error(
+          chalk.red('Error:'),
+          `--max-tokens must be a positive number (e.g. 80000, 80k, 1.5m), got "${options.maxTokens}".`,
+        );
         process.exitCode = 1;
         return;
       }
-      maxTokens = Number.parseInt(options.maxTokens, 10);
+      maxTokens = parsed;
     }
 
     const contextOptions = {

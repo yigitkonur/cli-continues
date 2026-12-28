@@ -78,6 +78,25 @@ function estimateMessageTokens(message: ConversationMessage): number {
 }
 
 /**
+ * Parse a human-friendly token budget string into a positive integer.
+ * Accepts plain numbers (`80000`, `80,000`, `80_000`) and SI suffixes (`80k`, `1.5m`, `1M`, `1B`).
+ * Returns `null` when invalid or <= 0.
+ */
+export function parseTokenBudget(input: string): number | null {
+  const cleaned = input.trim().replace(/[,_]/g, '');
+  const match = /^(\d+(?:\.\d+)?)([kmb])?$/i.exec(cleaned);
+  if (!match) return null;
+
+  const base = Number.parseFloat(match[1]);
+  if (!Number.isFinite(base) || base <= 0) return null;
+
+  const suffix = match[2]?.toLowerCase();
+  const multiplier = suffix === 'k' ? 1_000 : suffix === 'm' ? 1_000_000 : suffix === 'b' ? 1_000_000_000 : 1;
+  const value = Math.round(base * multiplier);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+/**
  * Trim oldest messages so the kept tail stays within `maxTokens` (approx. 4 chars/token).
  * `maxTokens <= 0` means no limit. Always keeps at least the most recent message.
  */
