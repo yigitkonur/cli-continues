@@ -9,6 +9,7 @@ import type {
   SessionEvent,
   SessionNotes,
   SessionParseOptions,
+  ToolCall,
   ToolUsageSummary,
   UnifiedSession,
 } from '../types/index.js';
@@ -31,9 +32,10 @@ import {
   withResult,
 } from '../utils/tool-summarizer.js';
 
-const CODEX_HOME_DIR = process.env.CODEX_HOME || path.join(homeDir(), '.codex');
-const CODEX_SESSIONS_DIR = path.join(CODEX_HOME_DIR, 'sessions');
-const CODEX_ARCHIVED_SESSIONS_DIR = path.join(CODEX_HOME_DIR, 'archived_sessions');
+function getCodexSessionDirs(): string[] {
+  const codexHome = process.env.CODEX_HOME || path.join(homeDir(), '.codex');
+  return [path.join(codexHome, 'sessions'), path.join(codexHome, 'archived_sessions')];
+}
 
 const MAX_EXACT_LINE_COUNT_BYTES = 1024 * 1024;
 const MAX_METADATA_SCAN_BYTES = 1024 * 1024;
@@ -42,7 +44,7 @@ const MAX_METADATA_SCAN_BYTES = 1024 * 1024;
  * Find all Codex session files recursively
  */
 async function findSessionFiles(): Promise<string[]> {
-  return [CODEX_SESSIONS_DIR, CODEX_ARCHIVED_SESSIONS_DIR].flatMap((dir) =>
+  return getCodexSessionDirs().flatMap((dir) =>
     findFiles(dir, {
       match: (entry) => entry.name.startsWith('rollout-') && entry.name.endsWith('.jsonl'),
     }),
@@ -469,7 +471,23 @@ function extractSessionNotes(messages: CodexMessage[]): SessionNotes {
 
     if (msg.type === 'compacted') {
       const summary = extractCodexCompactedText(msg.payload);
-      if (summary) notes.compactSummary = truncate(summary, 500);
+      if (summary) notes.compactSummary = summary;
+      continue;
+    }
+
+    if (msg.type === 'response_item' && msg.payload?.type === 'reasoning' && reasoning.length < 10) {
+      const payloadRecord = msg.payload as Record<string, unknown>;
+      const summaryItems = Array.isArray(payloadRecord.summary) ? payloadRecord.summary : [];
+      const text = summaryItems
+        .map((item) =>
+          item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string'
+            ? ((item as { text: string }).text ?? '')
+            : '',
+        )
+        .filter(Boolean)
+        .join('\n')
+        .trim();
+      if (text) reasoning.push(text);
       continue;
     }
 
@@ -493,12 +511,9 @@ function extractSessionNotes(messages: CodexMessage[]): SessionNotes {
       continue;
     }
 
-    if (payload.type === 'agent_reasoning' && reasoning.length < 5) {
-      const text = payload.message || '';
-      if (text.length > 20) {
-        const firstLine = text.split(/[.\n]/)[0]?.trim();
-        if (firstLine) reasoning.push(truncate(firstLine, 200));
-      }
+    if (payload.type === 'agent_reasoning' && reasoning.length < 10) {
+      const text = (payload.message || '').trim();
+      if (text) reasoning.push(text);
     }
 
     // Token usage (take last value — cumulative)
@@ -539,8 +554,39 @@ export async function extractCodexContext(session: UnifiedSession, config?: Verb
   // Collect from both sources separately to avoid duplicates, then merge preferring response_item.
   const eventMsgEntries: ConversationMessage[] = [];
   const responseItemEntries: ConversationMessage[] = [];
+  const outputsById = new Map<string, string>();
   const lifecycleEvents: SessionEvent[] = [];
   let lifecycleSequence = 0;
+
+  for (const msg of messages) {
+    if (msg.type !== 'response_item' || !msg.payload) continue;
+    const payload = msg.payload;
+    if (
+      (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') &&
+      payload.call_id &&
+      payload.output !== undefined
+    ) {
+      outputsById.set(
+        payload.call_id,
+        typeof payload.output === 'string' ? payload.output : JSON.stringify(payload.output),
+      );
+    }
+  }
+
+  const attachToolCall = (tc: ToolCall, timestamp: Date): void => {
+    const last = responseItemEntries.at(-1);
+    if (last?.role === 'assistant') {
+      last.toolCalls ??= [];
+      last.toolCalls.push(tc);
+    } else {
+      responseItemEntries.push({
+        role: 'assistant',
+        content: '',
+        timestamp,
+        toolCalls: [tc],
+      });
+    }
+  };
 
   for (const msg of messages) {
     if (msg.type === 'event_msg' && msg.payload) {
@@ -601,8 +647,48 @@ export async function extractCodexContext(session: UnifiedSession, config?: Verb
         if (text) {
           responseItemEntries.push({ role: 'assistant', content: text, timestamp: new Date(msg.timestamp) });
         }
+      } else if (payload?.type === 'function_call' && payload.name) {
+        let parsedArgs: Record<string, unknown> = {};
+        if (payload.arguments) {
+          try {
+            const raw = JSON.parse(payload.arguments) as unknown;
+            if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+              parsedArgs = raw as Record<string, unknown>;
+            } else {
+              parsedArgs = { value: raw };
+            }
+          } catch (err) {
+            logger.debug('codex: keeping raw function_call arguments', err);
+            parsedArgs = { raw: payload.arguments };
+          }
+        }
+        const namespace = typeof payload.namespace === 'string' ? payload.namespace : '';
+        const name = namespace && !payload.name.startsWith(namespace) ? `${namespace}${payload.name}` : payload.name;
+        const output = payload.call_id ? outputsById.get(payload.call_id) : undefined;
+        const exitCode = extractExitCode(output);
+        attachToolCall(
+          {
+            name,
+            ...(payload.call_id ? { id: payload.call_id } : {}),
+            arguments: parsedArgs,
+            ...(output !== undefined ? { result: output } : {}),
+            ...(exitCode !== undefined ? { success: exitCode === 0 } : {}),
+          },
+          new Date(msg.timestamp),
+        );
+      } else if (payload?.type === 'custom_tool_call' && payload.name) {
+        const output = payload.call_id ? outputsById.get(payload.call_id) : undefined;
+        attachToolCall(
+          {
+            name: payload.name,
+            ...(payload.call_id ? { id: payload.call_id } : {}),
+            arguments: { input: payload.input || '' },
+            ...(output !== undefined ? { result: output } : {}),
+          },
+          new Date(msg.timestamp),
+        );
       }
-      // Skip payload.type === 'reasoning' (chain-of-thought, not a message)
+      // Skip payload.type === 'reasoning' (extracted verbatim into sessionNotes.reasoning)
       // Skip payload.role === 'developer' (system instructions)
     }
   }

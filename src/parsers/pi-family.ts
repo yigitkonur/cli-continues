@@ -10,6 +10,7 @@ import type {
   SessionNotes,
   SessionParseOptions,
   SessionSource,
+  ToolCall,
   UnifiedSession,
 } from '../types/index.js';
 import { isSystemContent } from '../utils/content.js';
@@ -17,12 +18,7 @@ import { findFiles, mapConcurrent } from '../utils/fs-helpers.js';
 import { getFileStats, readJsonlFile, scanJsonlFile, scanJsonlHead } from '../utils/jsonl.js';
 import { generateHandoffMarkdown } from '../utils/markdown.js';
 import { cleanSummary, extractRepoFromCwd, homeDir } from '../utils/parser-helpers.js';
-import {
-  type AnthropicMessage,
-  extractAnthropicToolData,
-  extractThinkingHighlights,
-} from '../utils/tool-extraction.js';
-import { truncate } from '../utils/tool-summarizer.js';
+import { type AnthropicMessage, extractAnthropicToolData } from '../utils/tool-extraction.js';
 
 type PiFamilySource = Extract<SessionSource, 'pi' | 'omp'>;
 
@@ -210,17 +206,42 @@ export function createPiFamilyParser(definition: PiFamilyDefinition): {
     const timeline: SessionEvent[] = [];
     let sequence = 0;
 
+    const toolResultsById = new Map<string, { text: string; isError?: boolean }>();
+    for (const entry of entries) {
+      if (entry.type !== 'message' || entry.message?.role !== 'toolResult') continue;
+      if (!entry.message.toolCallId) continue;
+      toolResultsById.set(entry.message.toolCallId, {
+        text: textFromContent(entry.message.content),
+        isError: entry.message.isError,
+      });
+    }
+
     for (const entry of entries) {
       if (entry.type !== 'message' || !entry.message) continue;
       if (entry.message.role !== 'user' && entry.message.role !== 'assistant') continue;
       const text = textFromContent(entry.message.content);
-      if (!text || isSystemContent(text)) continue;
+      const toolCalls: ToolCall[] = [];
+      if (entry.message.role === 'assistant' && Array.isArray(entry.message.content)) {
+        for (const block of entry.message.content) {
+          if (block.type !== 'toolCall' || !block.name) continue;
+          const res = block.id ? toolResultsById.get(block.id) : undefined;
+          toolCalls.push({
+            name: block.name,
+            ...(block.id ? { id: block.id } : {}),
+            ...(block.arguments ? { arguments: block.arguments } : {}),
+            ...(res !== undefined ? { result: res.text } : {}),
+            ...(res !== undefined ? { success: res.isError !== true } : {}),
+          });
+        }
+      }
+      if ((!text || isSystemContent(text)) && toolCalls.length === 0) continue;
       const message: ConversationMessage = {
         role: entry.message.role,
-        content: text,
+        content: text && !isSystemContent(text) ? text : '',
         timestamp: entry.timestamp ? new Date(entry.timestamp) : undefined,
         sourceId: entry.id,
         sourceParentId: entry.parentId ?? undefined,
+        ...(toolCalls.length > 0 ? { toolCalls } : {}),
       };
       recentMessages.push(message);
       timeline.push({ kind: 'message', sequence: sequence++, ...message });
@@ -307,20 +328,27 @@ function extractNotes(entries: PiEntry[], originalPath: string): SessionNotes {
   let cacheRead = 0;
   let cacheWrite = 0;
 
+  const reasoning: string[] = [];
   for (const entry of entries) {
     if (entry.type === 'model_change') notes.model = entry.modelId || entry.model || notes.model;
-    if (entry.type === 'compaction' && entry.summary) notes.compactSummary = truncate(entry.summary, 500);
+    if (entry.type === 'compaction' && entry.summary) notes.compactSummary = entry.summary;
     if (entry.type !== 'message' || !entry.message) continue;
     if (entry.message.model) notes.model = entry.message.model;
     input += entry.message.usage?.input || 0;
     output += entry.message.usage?.output || 0;
     cacheRead += entry.message.usage?.cacheRead || 0;
     cacheWrite += entry.message.usage?.cacheWrite || 0;
+    if (entry.message.role === 'assistant' && Array.isArray(entry.message.content)) {
+      for (const block of entry.message.content) {
+        if (reasoning.length >= 10) break;
+        if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
+          reasoning.push(block.thinking.trim());
+        }
+      }
+    }
   }
   if (input || output) notes.tokenUsage = { input, output };
   if (cacheRead || cacheWrite) notes.cacheTokens = { read: cacheRead, creation: cacheWrite };
-
-  const reasoning = extractThinkingHighlights(toAnthropicMessages(entries));
   if (reasoning.length > 0) notes.reasoning = reasoning;
   return notes;
 }

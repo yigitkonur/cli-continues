@@ -53,6 +53,7 @@ interface FreebuffBlock {
   toolCallId?: string;
   input?: Record<string, unknown>;
   output?: unknown;
+  isError?: boolean;
 }
 
 interface FreebuffMessage {
@@ -247,6 +248,7 @@ export async function extractFreebuffContext(
   const recentMessages: ConversationMessage[] = [];
   const pendingTasks: string[] = [];
   const reasoningHighlights: string[] = [];
+  let compactSummary: string | undefined;
 
   for (const msg of messages) {
     const role: 'user' | 'assistant' | undefined =
@@ -258,6 +260,7 @@ export async function extractFreebuffContext(
     if (!role) continue;
 
     const textParts: string[] = [];
+    const msgToolCalls: NonNullable<ConversationMessage['toolCalls']> = [];
     if (typeof msg.content === 'string' && msg.content.trim()) {
       textParts.push(msg.content.trim());
     }
@@ -273,20 +276,39 @@ export async function extractFreebuffContext(
           typeof (block.content ?? block.text) === 'string'
         ) {
           const r = String(block.content ?? block.text).trim();
-          if (r.length > 20 && reasoningHighlights.length < 5) {
-            reasoningHighlights.push(r.slice(0, 300));
+          if (r && reasoningHighlights.length < 10) {
+            reasoningHighlights.push(r);
           }
-        } else if (block.type === 'tool-call' && block.toolName) {
-          recordFreebuffToolCall(collector, block.toolName, block.input ?? {}, pendingTasks);
-        } else if (block.type === 'tool' && block.toolName) {
+        } else if ((block.type === 'tool-call' || block.type === 'tool') && block.toolName) {
+          const outputStr =
+            typeof block.output === 'string'
+              ? block.output
+              : block.output !== undefined
+                ? JSON.stringify(block.output)
+                : undefined;
+          msgToolCalls.push({
+            name: block.toolName,
+            ...(block.toolCallId ? { id: block.toolCallId } : {}),
+            arguments: block.input ?? {},
+            ...(outputStr !== undefined ? { result: outputStr } : {}),
+            ...(block.isError !== undefined ? { success: !block.isError } : {}),
+          });
           recordFreebuffToolCall(collector, block.toolName, block.input ?? {}, pendingTasks);
         }
       }
     }
 
     const combinedText = textParts.join('\n').trim();
-    if (combinedText && !combinedText.startsWith('<system-reminder>')) {
-      recentMessages.push({ role, content: combinedText });
+    if (role === 'user' && /^\[Imported conversation summary\]\s*/i.test(combinedText)) {
+      compactSummary = combinedText.replace(/^\[Imported conversation summary\]\s*/i, '').trim();
+      continue;
+    }
+    if ((combinedText && !combinedText.startsWith('<system-reminder>')) || msgToolCalls.length > 0) {
+      recentMessages.push({
+        role,
+        content: combinedText && !combinedText.startsWith('<system-reminder>') ? combinedText : '',
+        ...(msgToolCalls.length > 0 ? { toolCalls: msgToolCalls } : {}),
+      });
     }
   }
 
@@ -295,7 +317,12 @@ export async function extractFreebuffContext(
   const filesModified = collector.getFilesModified();
   const dedupedTasks = [...new Set(pendingTasks)].slice(0, 20);
   const sessionNotes: SessionNotes | undefined =
-    reasoningHighlights.length > 0 ? { reasoning: reasoningHighlights } : undefined;
+    reasoningHighlights.length > 0 || compactSummary
+      ? {
+          ...(reasoningHighlights.length > 0 ? { reasoning: reasoningHighlights } : {}),
+          ...(compactSummary ? { compactSummary } : {}),
+        }
+      : undefined;
 
   const markdown = generateHandoffMarkdown(
     session,

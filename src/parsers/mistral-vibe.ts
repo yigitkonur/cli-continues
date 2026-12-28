@@ -83,6 +83,7 @@ interface VibeJournalRecord {
         createdAt?: number;
         detail?: {
           kind?: string;
+          callId?: string;
           toolName?: string;
           input?: Record<string, unknown>;
         };
@@ -322,6 +323,20 @@ export async function extractMistralVibeContext(
   const reasoningHighlights: string[] = [];
   let compactSummary: string | undefined;
 
+  const attachToolCallToLastAssistant = (
+    toolCall: NonNullable<ConversationMessage['toolCalls']>[number],
+    timestamp?: Date,
+  ): void => {
+    for (let i = recentMessages.length - 1; i >= 0; i -= 1) {
+      if (recentMessages[i].role === 'assistant') {
+        recentMessages[i].toolCalls ??= [];
+        recentMessages[i].toolCalls!.push(toolCall);
+        return;
+      }
+    }
+    recentMessages.push({ role: 'assistant', content: '', timestamp, toolCalls: [toolCall] });
+  };
+
   if (fs.existsSync(messagesPath)) {
     const messages = await readJsonlFile<VibeMessage>(messagesPath);
     for (const msg of messages) {
@@ -365,7 +380,7 @@ export async function extractMistralVibeContext(
             const text = extractEntryText(entry.content);
             if (text) {
               if (entry.role === 'user' && /^\[Imported conversation summary\]\s*/i.test(text)) {
-                compactSummary = text.replace(/^\[Imported conversation summary\]\s*/i, '').slice(0, 500);
+                compactSummary = text.replace(/^\[Imported conversation summary\]\s*/i, '').trim();
               } else {
                 recentMessages.push({
                   role: entry.role,
@@ -374,13 +389,23 @@ export async function extractMistralVibeContext(
                 });
               }
             }
-          } else if (entry.type === 'reasoning' && typeof entry.text === 'string' && entry.text.trim().length > 20) {
-            if (reasoningHighlights.length < 5) {
-              reasoningHighlights.push(entry.text.trim().slice(0, 300));
+          } else if (entry.type === 'reasoning' && typeof entry.text === 'string' && entry.text.trim()) {
+            if (reasoningHighlights.length < 10) {
+              reasoningHighlights.push(entry.text.trim());
             }
           } else if (entry.type === 'effect' && entry.detail?.kind === 'tool' && entry.detail.toolName) {
             const isError = entry.state?.status === 'error' || entry.state?.status === 'failed';
             recordVibeToolCall(collector, entry.detail.toolName, entry.detail.input ?? {}, pendingTasks, isError);
+            attachToolCallToLastAssistant(
+              {
+                name: entry.detail.toolName,
+                ...(entry.detail.callId ? { id: entry.detail.callId } : {}),
+                arguments: entry.detail.input ?? {},
+                ...(entry.state?.outputText !== undefined ? { result: entry.state.outputText } : {}),
+                success: !isError,
+              },
+              typeof entry.createdAt === 'number' ? new Date(entry.createdAt) : undefined,
+            );
           }
         }
         return 'continue';
@@ -408,7 +433,7 @@ export async function extractMistralVibeContext(
                   text?: string;
                   content?: unknown;
                   createdAt?: number;
-                  detail?: { kind?: string; toolName?: string; input?: Record<string, unknown> };
+                  detail?: { kind?: string; callId?: string; toolName?: string; input?: Record<string, unknown> };
                   state?: { status?: string; outputText?: string };
                 }>;
                 if (!Array.isArray(entries)) continue;
@@ -417,7 +442,7 @@ export async function extractMistralVibeContext(
                     const text = extractEntryText(entry.content);
                     if (text) {
                       if (entry.role === 'user' && /^\[Imported conversation summary\]\s*/i.test(text)) {
-                        compactSummary = text.replace(/^\[Imported conversation summary\]\s*/i, '').slice(0, 500);
+                        compactSummary = text.replace(/^\[Imported conversation summary\]\s*/i, '').trim();
                       } else {
                         recentMessages.push({
                           role: entry.role,
@@ -427,8 +452,8 @@ export async function extractMistralVibeContext(
                       }
                     }
                   } else if (entry.type === 'reasoning' && typeof entry.text === 'string' && entry.text.trim()) {
-                    if (reasoningHighlights.length < 5) {
-                      reasoningHighlights.push(entry.text.trim().slice(0, 300));
+                    if (reasoningHighlights.length < 10) {
+                      reasoningHighlights.push(entry.text.trim());
                     }
                   } else if (entry.type === 'effect' && entry.detail?.kind === 'tool' && entry.detail.toolName) {
                     const isError = entry.state?.status === 'error' || entry.state?.status === 'failed';
@@ -438,6 +463,16 @@ export async function extractMistralVibeContext(
                       entry.detail.input ?? {},
                       pendingTasks,
                       isError,
+                    );
+                    attachToolCallToLastAssistant(
+                      {
+                        name: entry.detail.toolName,
+                        ...(entry.detail.callId ? { id: entry.detail.callId } : {}),
+                        arguments: entry.detail.input ?? {},
+                        ...(entry.state?.outputText !== undefined ? { result: entry.state.outputText } : {}),
+                        success: !isError,
+                      },
+                      typeof entry.createdAt === 'number' ? new Date(entry.createdAt) : undefined,
                     );
                   }
                 }

@@ -27,6 +27,7 @@ export interface NativeTestManifestEntry {
   id: string;
   path: string;
   createdAt: string;
+  previousLastConversation?: { key: string; id: string };
 }
 
 const MANIFEST_PATH = path.join(os.homedir(), '.continues', 'native-test-manifest.json');
@@ -119,6 +120,27 @@ async function main(): Promise<void> {
 
     const adapter = adapters[target];
     try {
+      let previousLastConversation: { key: string; id: string } | undefined;
+      if (target === 'antigravity') {
+        const agyRoot = process.env.ANTIGRAVITY_CLI_HOME?.trim()
+          ? path.resolve(process.env.ANTIGRAVITY_CLI_HOME.trim())
+          : path.join(os.homedir(), '.gemini', 'antigravity-cli');
+        const cachePath = path.join(agyRoot, 'cache', 'last_conversations.json');
+        if (fs.existsSync(cachePath)) {
+          try {
+            const map = JSON.parse(fs.readFileSync(cachePath, 'utf8')) as Record<string, string>;
+            const matchKey = Object.keys(map).find((k) =>
+              process.platform === 'win32' ? k.toLowerCase() === cwd.toLowerCase() : k === cwd,
+            );
+            if (matchKey && typeof map[matchKey] === 'string') {
+              previousLastConversation = { key: matchKey, id: map[matchKey] };
+            }
+          } catch {
+            // Ignore unreadable cache file.
+          }
+        }
+      }
+
       const created = writeNativeSession(target, syntheticContext);
       if (!created) continue;
 
@@ -127,6 +149,7 @@ async function main(): Promise<void> {
         id: created.id,
         path: created.path,
         createdAt: now.toISOString(),
+        ...(previousLastConversation ? { previousLastConversation } : {}),
       });
 
       let reparsed = false;

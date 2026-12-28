@@ -1108,11 +1108,8 @@ function addTokenUsage(notes: SessionNotes, tokens: OpenCodeTokenUsage): void {
 function addReasoningHighlight(partData: Record<string, unknown>, reasoning: string[], maxHighlights: number): void {
   if (reasoning.length >= maxHighlights || partData.type !== 'reasoning') return;
 
-  const text = firstString(partData, ['text', 'summary', 'content']);
-  if (text.length <= 20) return;
-
-  const firstLine = text.split(/[.\n]/u)[0]?.trim();
-  if (firstLine) reasoning.push(truncate(firstLine, 200));
+  const text = firstString(partData, ['text', 'summary', 'content']).trim();
+  if (text) reasoning.push(text);
 }
 
 function extractSessionNotesFromSqlite(sessionId: string): SessionNotes | undefined {
@@ -1369,7 +1366,7 @@ function extractV2Data(
         lastCreated = created;
         if (messageRow.type === 'compaction') {
           if (typeof data.summary === 'string' && data.summary.trim()) {
-            notes.compactSummary = truncate(data.summary.trim(), 500);
+            notes.compactSummary = data.summary.trim();
           }
           continue;
         }
@@ -1408,9 +1405,13 @@ function extractV2Data(
                 .map((item) => (isRecord(item) && typeof item.text === 'string' ? item.text : ''))
                 .filter(Boolean)
                 .join('\n')
-            : state.content;
+            : (state.content ?? state.output);
+          const errorObj = isRecord(state.error) ? state.error : undefined;
+          const errorText = errorObj && typeof errorObj.message === 'string' ? errorObj.message : state.error;
           const normalized =
-            part.type === 'tool' ? { ...part, tool: part.name, callID: part.id, state: { ...state, output } } : part;
+            part.type === 'tool'
+              ? { ...part, tool: part.name, callID: part.id, state: { ...state, output, error: errorText } }
+              : part;
           const rendered = renderHighValuePart(normalized);
           if (rendered.content) content.push(rendered.content);
           if (rendered.toolCall) toolCalls.push(rendered.toolCall);

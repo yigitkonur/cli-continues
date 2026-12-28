@@ -303,20 +303,25 @@ export async function extractJcodeContext(session: UnifiedSession, config?: Verb
 
     const timestamp = msg.timestamp ? new Date(msg.timestamp) : undefined;
     const text = extractTextFromMessage(msg);
-    if (text && !isSystemText(text)) {
-      recentMessages.push({ role, content: text, timestamp });
-    }
+    const msgToolCalls: NonNullable<ConversationMessage['toolCalls']> = [];
 
     if (Array.isArray(msg.content)) {
       for (const block of msg.content) {
-        if (block.type === 'reasoning' && typeof block.text === 'string' && block.text.trim().length > 20) {
-          if (reasoningHighlights.length < 5) {
-            reasoningHighlights.push(block.text.trim().slice(0, 300));
+        if (block.type === 'reasoning' && typeof block.text === 'string' && block.text.trim()) {
+          if (reasoningHighlights.length < 10) {
+            reasoningHighlights.push(block.text.trim());
           }
         } else if (block.type === 'tool_use' && block.name) {
           const input = block.input ?? {};
           const result = block.id ? toolResults.get(block.id) : undefined;
           const isError = result?.isError;
+          msgToolCalls.push({
+            name: block.name,
+            ...(block.id ? { id: block.id } : {}),
+            arguments: input,
+            ...(result?.text !== undefined ? { result: result.text } : {}),
+            ...(result ? { success: !result.isError } : {}),
+          });
           const toolLower = block.name.toLowerCase();
 
           switch (toolLower) {
@@ -380,6 +385,16 @@ export async function extractJcodeContext(session: UnifiedSession, config?: Verb
           }
         }
       }
+    }
+
+    const cleanText = text && !isSystemText(text) ? text : '';
+    if (cleanText || msgToolCalls.length > 0) {
+      recentMessages.push({
+        role,
+        content: cleanText,
+        timestamp,
+        ...(msgToolCalls.length > 0 ? { toolCalls: msgToolCalls } : {}),
+      });
     }
   }
 
