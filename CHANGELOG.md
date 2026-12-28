@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-29
+
+### Added
+
+- **`--max-tokens <n>` flag & `maxTokens` config option**: trims oldest messages to stay within an approximate token budget (4 chars/token) via `trimMessagesToTokenBudget()` while always preserving the most recent message
+
+### Changed
+
+- **Uncapped `--preset full`**: set `recentMessages: 0`, `maxMessageChars: 0`, `maxTokens: 0`, `compactSummary.maxChars: 0`, and `handoff.timelineWindow: 0` in `FULL_PRESET` (`0` = unlimited) so `--preset full` transfers the entire conversation (still guarded by the 130k confirmation prompt)
+- **Preset table & help text**: display `all` / `unlimited` for `full`
+
+### Fixed
+
+- **Zero-limit handling**: updated `trimMessages()`, `truncateWithMarker()`, and `renderRecentActivity()` to treat `<= 0` limits as unlimited instead of truncating or emitting empty output
+
 ## [5.1.1] - 2026-12-28
 
 ### Added
