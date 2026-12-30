@@ -1,6 +1,7 @@
 import * as clack from '@clack/prompts';
 import chalk from 'chalk';
 import ora from 'ora';
+import type { ConfigOptions } from '../config/index.js';
 import { formatSessionColored } from '../display/format.js';
 import { isSessionSource, type SessionSource, TOOL_NAMES } from '../types/index.js';
 import type { HandoffForwardingOptions } from '../utils/forward-flags.js';
@@ -13,13 +14,10 @@ import { selectTargetTool, showForwardingWarnings } from './_shared.js';
  */
 export async function resumeCommand(
   sessionId: string,
-  options: {
+  options: ConfigOptions & {
     in?: string;
     reference?: boolean;
     noTui?: boolean;
-    preset?: string;
-    configPath?: string;
-    chain?: boolean;
     debugPrompt?: boolean;
   },
   context: { isTTY: boolean },
@@ -67,6 +65,7 @@ export async function resumeCommand(
     const contextOptions = {
       preset: options.preset,
       configPath: options.configPath,
+      resolvedConfig: options.resolvedConfig,
       chain: options.chain,
       debugPrompt: options.debugPrompt,
     };

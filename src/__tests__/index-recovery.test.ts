@@ -101,11 +101,14 @@ describe('session index recovery', () => {
 
   it('recovers a damaged source from the global index without another scan', async () => {
     await buildIndex();
+    const originalTime = new Date(Date.now() - 4 * 60 * 1000);
+    fs.utimesSync(globalFile, originalTime, originalTime);
     fs.appendFileSync(sourceFile, JSON.stringify(session('another', 'claude')) + '\n');
     expect(await buildSourceIndex('codex')).toEqual([session('one')]);
     expect(codex).toHaveBeenCalledTimes(1);
     expect(loadIndex('codex')).toEqual([session('one')]);
     expect(indexNeedsRebuild('codex')).toBe(false);
+    expect(Math.abs(fs.statSync(sourceFile).mtimeMs - fs.statSync(globalFile).mtimeMs)).toBeLessThan(1);
   });
 
   it('does not publish a filtered parse or reuse unfiltered results for it', async () => {

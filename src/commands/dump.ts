@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import chalk from 'chalk';
 import ora from 'ora';
 import type { VerbosityConfig } from '../config/index.js';
-import { resolveConfig } from '../config/index.js';
+import { type ConfigOptions, resolveConfig } from '../config/index.js';
 import { extractContext } from '../utils/index.js';
 import { loadSessions } from './discovery.js';
 import { sourceName } from './options.js';
@@ -18,13 +18,10 @@ import { sourceName } from './options.js';
 export async function dumpCommand(
   sourceOrAll: string,
   directory: string,
-  options: {
-    preset?: string;
+  options: ConfigOptions & {
     json?: boolean;
     limit?: number;
     rebuild?: boolean;
-    configPath?: string;
-    chain?: boolean;
   },
   context: { isTTY: boolean },
 ): Promise<void> {

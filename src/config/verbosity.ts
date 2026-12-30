@@ -534,6 +534,10 @@ function parseUserConfig(raw: unknown, strict: boolean, preset?: string): Verbos
     return getPreset(preset ?? 'standard');
   }
 
+  if (strict && raw.preset !== undefined && !PresetNameSchema.safeParse(raw.preset).success) {
+    throw new ContinuesError('Invalid preset');
+  }
+
   // Determine which preset to use as the base
   const presetName =
     preset ?? (typeof raw.preset === 'string' && Object.hasOwn(PRESETS, raw.preset) ? raw.preset : 'standard');
@@ -593,9 +597,16 @@ export function loadConfig(configPath?: string, preset?: string): VerbosityConfi
   return getPreset(preset ?? 'standard');
 }
 
-export function resolveConfig(
-  options: { preset?: string; configPath?: string; chain?: boolean } = {},
-): VerbosityConfig {
+export interface ConfigOptions {
+  preset?: string;
+  configPath?: string;
+  chain?: boolean;
+  /** Already validated by the CLI before discovery or changing directories. */
+  resolvedConfig?: VerbosityConfig;
+}
+
+export function resolveConfig(options: ConfigOptions = {}): VerbosityConfig {
+  if (options.resolvedConfig) return options.resolvedConfig;
   const config = loadConfig(options.configPath, options.preset);
   if (options.chain === false) config.agents.claude.chainCompactedHistory = false;
   return config;

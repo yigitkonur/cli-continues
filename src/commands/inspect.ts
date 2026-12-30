@@ -10,7 +10,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import chalk from 'chalk';
 import type { VerbosityConfig } from '../config/index.js';
-import { resolveConfig } from '../config/index.js';
+import { type ConfigOptions, resolveConfig } from '../config/index.js';
 import { adapters } from '../parsers/registry.js';
 import type { ReasoningStep, SessionContext, UnifiedSession } from '../types/index.js';
 import { classifyToolName } from '../types/tool-names.js';
@@ -612,7 +612,7 @@ function renderTruncated(
  */
 export async function inspectSession(
   sessionIdOrShort: string,
-  opts: { preset?: string; configPath?: string; truncate?: number; writeMd?: string | boolean; chain?: boolean },
+  opts: ConfigOptions & { truncate?: number; writeMd?: string | boolean },
 ): Promise<void> {
   // 1. Find session
   const session = await findSession(sessionIdOrShort);

@@ -71,6 +71,13 @@ describe('CLI discovery boundaries', () => {
     expect(result.stderr).toContain('cache');
   });
 
+  it('shows help without opening an explicit config file', () => {
+    const result = run('--config', 'missing.yml', '--help');
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('Usage: continues');
+    expect(fs.readdirSync(home)).toEqual([]);
+  });
+
   it('does not export with a malformed explicit config', () => {
     writeSession('one');
     fs.writeFileSync(path.join(home, 'broken.yml'), 'preset: missing\n');

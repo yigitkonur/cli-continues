@@ -8,6 +8,11 @@ import { scanJsonlLinesSync } from './jsonl.js';
 const CacheRowSchema = SerializedSessionSchema.loose();
 const TTL = 5 * 60 * 1000;
 
+interface Snapshot {
+  sessions: UnifiedSession[];
+  mtimeMs: number;
+}
+
 function decode(line: string, source?: SessionSource): UnifiedSession | null {
   try {
     const parsed = CacheRowSchema.safeParse(JSON.parse(line));
@@ -27,7 +32,7 @@ function decode(line: string, source?: SessionSource): UnifiedSession | null {
  * Discovery requires a complete, fresh hit. Public loadIndex can salvage valid
  * rows from legacy or damaged files without triggering discovery.
  */
-export function readSnapshot(file: string, source?: SessionSource, expectedHeader?: string): UnifiedSession[] | null {
+export function readSnapshot(file: string, source?: SessionSource, expectedHeader?: string): Snapshot | null {
   try {
     const fd = fs.openSync(file, 'r');
     try {
@@ -56,7 +61,7 @@ export function readSnapshot(file: string, source?: SessionSource, expectedHeade
         }
         return 'continue';
       });
-      return valid && sawBody ? sessions : null;
+      return valid && sawBody ? { sessions, mtimeMs: stat.mtimeMs } : null;
     } finally {
       fs.closeSync(fd);
     }
@@ -67,7 +72,7 @@ export function readSnapshot(file: string, source?: SessionSource, expectedHeade
 }
 
 /** Publish by rename only after the writer has closed its private file. */
-export function publishSnapshot(file: string, write: (fd: number) => void): boolean {
+export function publishSnapshot(file: string, write: (fd: number) => void, mtimeMs?: number): boolean {
   const temp = `${file}.${randomUUID()}.tmp`;
   let created = false;
   try {
@@ -75,6 +80,8 @@ export function publishSnapshot(file: string, write: (fd: number) => void): bool
     created = true;
     try {
       write(fd);
+      // A derived cache expires with its parent. Set the timestamp before publication.
+      if (mtimeMs !== undefined) fs.futimesSync(fd, new Date(), mtimeMs / 1000);
     } finally {
       fs.closeSync(fd);
     }

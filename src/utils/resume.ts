@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { resolveConfig as resolveHandoffConfig } from '../config/index.js';
+import { type ConfigOptions, resolveConfig as resolveHandoffConfig } from '../config/index.js';
 import { ToolNotAvailableError, UnknownSourceError } from '../errors.js';
 import { logger } from '../logger.js';
 import { ALL_TOOLS, adapters } from '../parsers/registry.js';
@@ -16,10 +16,7 @@ import { extractContext, saveContext } from './index.js';
 import { getSourceLabels, safePath } from './markdown.js';
 import { IS_WINDOWS, WHICH_CMD } from './platform.js';
 
-export interface HandoffContextOptions {
-  preset?: string;
-  configPath?: string;
-  chain?: boolean;
+export interface HandoffContextOptions extends ConfigOptions {
   debugPrompt?: boolean;
 }
 

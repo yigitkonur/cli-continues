@@ -15,12 +15,13 @@ import { getExtraCommandArgs } from './commands/_shared.js';
 import { dumpCommand } from './commands/dump.js';
 import { inspectSession } from './commands/inspect.js';
 import { listCommand } from './commands/list.js';
-import { configPath, positiveInteger, presetName, sourceName } from './commands/options.js';
+import { positiveInteger, presetName, sourceName } from './commands/options.js';
 import { interactivePick } from './commands/pick.js';
 import { resumeBySource } from './commands/quick-resume.js';
 import { rebuildCommand } from './commands/rebuild.js';
 import { resumeCommand } from './commands/resume-cmd.js';
 import { scanCommand } from './commands/scan.js';
+import { type ConfigOptions, resolveConfig } from './config/index.js';
 import { getLogLevel, setLogLevel } from './logger.js';
 import { ALL_TOOLS, adapters, SOURCE_HELP } from './parsers/registry.js';
 
@@ -38,10 +39,7 @@ const { commandArgs, tailArgs } = splitTailArgs(rawUserArgs);
 
 const program = new Command();
 
-function handoffOptions() {
-  const { preset, config, chain } = program.opts<{ preset?: string; config?: string; chain?: boolean }>();
-  return { preset, configPath: config, chain };
-}
+let handoffOptions: ConfigOptions;
 
 const _require = createRequire(import.meta.url);
 const { version: VERSION } = _require('../package.json') as { version: string };
@@ -86,15 +84,26 @@ program
   .version(VERSION)
   .option('--verbose', 'Show info-level logs')
   .option('--debug', 'Show debug-level logs')
-  .option('--config <path>', 'Path to .continues.yml config file', configPath)
+  .option('--config <path>', 'Path to .continues.yml config file')
   .option('--preset <name>', 'Verbosity preset: minimal, standard (default), verbose, full', presetName)
   .option('--no-chain', 'Disable compacted-session chaining in handoff extraction')
   .helpOption('-h, --help', 'Display help for command')
   .hook('preAction', () => {
-    const opts = program.opts();
+    const opts = program.opts<{
+      debug?: boolean;
+      verbose?: boolean;
+      config?: string;
+      preset?: string;
+      chain?: boolean;
+    }>();
     if (opts.debug) setLogLevel('debug');
     else if (opts.verbose) setLogLevel('info');
     else if (getLogLevel() === 'silent') setLogLevel('warn');
+
+    // Help and version bypass this hook. Read explicit files once, before any chdir.
+    const { preset, chain, config: configPath } = opts;
+    handoffOptions =
+      configPath === undefined ? { preset, chain } : { resolvedConfig: resolveConfig({ configPath, preset, chain }) };
   })
   .addHelpText(
     'after',
@@ -142,7 +151,7 @@ program.option('-a, --all', 'Show all sessions globally (skip directory filterin
     {
       all: options.all,
       forwardArgs: tailArgs,
-      ...handoffOptions(),
+      ...handoffOptions,
     },
     cliContext,
   );
@@ -164,7 +173,7 @@ program
       {
         ...options,
         forwardArgs: [...rawForwardArgs, ...tailArgs],
-        ...handoffOptions(),
+        ...handoffOptions,
       },
       cliContext,
     );
@@ -201,7 +210,7 @@ program
       sessionId,
       {
         ...options,
-        ...handoffOptions(),
+        ...handoffOptions,
       },
       cliContext,
       { rawArgs: rawForwardArgs, tailArgs },
@@ -238,7 +247,7 @@ program
       directory,
       {
         ...options,
-        ...handoffOptions(),
+        ...handoffOptions,
       },
       cliContext,
     );
@@ -251,7 +260,7 @@ program
   .option('--truncate <n>', 'Compact output truncated to N chars per line', positiveInteger)
   .option('--write-md [path]', 'Write markdown output to file')
   .action(async (sessionId: string, opts: { truncate?: number; writeMd?: string | boolean }) => {
-    await inspectSession(sessionId, { ...opts, ...handoffOptions() });
+    await inspectSession(sessionId, { ...opts, ...handoffOptions });
   });
 
 // Quick resume commands for each tool — generated from the adapter registry

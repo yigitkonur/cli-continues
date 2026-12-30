@@ -85,7 +85,7 @@ export function ensureDirectories(): void {
   }
 }
 
-function freshIndex(source?: SessionSource): UnifiedSession[] | null {
+function freshIndex(source?: SessionSource) {
   const file = source === undefined ? INDEX_FILE : sourceIndexFile(source);
   return readSnapshot(file, source, `${ENV_FINGERPRINT_PREFIX}${computeEnvFingerprint(source)}`);
 }
@@ -96,12 +96,12 @@ export function indexNeedsRebuild(source?: SessionSource): boolean {
 
 /** Best-effort synchronous lookup, including readable rows from stale caches. */
 export function loadIndex(source?: SessionSource): UnifiedSession[] {
-  return readSnapshot(source === undefined ? INDEX_FILE : sourceIndexFile(source), source) ?? [];
+  return readSnapshot(source === undefined ? INDEX_FILE : sourceIndexFile(source), source)?.sessions ?? [];
 }
 
-function publish(sessions: UnifiedSession[], source?: SessionSource): boolean {
+function publish(sessions: UnifiedSession[], source?: SessionSource, mtimeMs?: number): boolean {
   const file = source === undefined ? INDEX_FILE : sourceIndexFile(source);
-  return publishSnapshot(file, (fd) => writeIndexFile(fd, sessions, source));
+  return publishSnapshot(file, (fd) => writeIndexFile(fd, sessions, source), mtimeMs);
 }
 
 /** Refresh only successful snapshots. Never cache a partial scan as a complete index. */
@@ -133,7 +133,7 @@ export async function rebuildIndex() {
 export async function buildIndex(force = false): Promise<UnifiedSession[]> {
   if (!force) {
     const cached = freshIndex();
-    if (cached) return cached;
+    if (cached) return cached.sessions;
   }
   return (await rebuildIndex()).sessions;
 }
@@ -157,12 +157,12 @@ export async function buildSourceIndex(
   if (!force && !scoped) {
     if (lightweight) {
       const cached = freshIndex(source);
-      if (cached) return cached;
+      if (cached) return cached.sessions;
     }
     const global = freshIndex();
     if (global) {
-      const sessions = global.filter((session) => session.source === source);
-      publish(sessions, source);
+      const sessions = global.sessions.filter((session) => session.source === source);
+      publish(sessions, source, global.mtimeMs);
       return sessions;
     }
   }

@@ -1,5 +1,6 @@
 import * as clack from '@clack/prompts';
 import chalk from 'chalk';
+import type { ConfigOptions } from '../config/index.js';
 import { showBanner } from '../display/banner.js';
 import { formatSessionForSelect, sourceColors } from '../display/format.js';
 import { showNoSessionsHelp } from '../display/help.js';
@@ -15,15 +16,12 @@ import { checkSingleToolAutoResume, selectTargetTool, showForwardingWarnings } f
  * Main interactive TUI command
  */
 export async function interactivePick(
-  options: {
+  options: ConfigOptions & {
     source?: string;
     noTui?: boolean;
     rebuild?: boolean;
     all?: boolean;
     forwardArgs?: string[];
-    preset?: string;
-    configPath?: string;
-    chain?: boolean;
   },
   context: { isTTY: boolean; supportsColor: boolean; version: string },
 ): Promise<void> {
@@ -122,6 +120,7 @@ export async function interactivePick(
       await resume(session, targetTool, 'inline', forwarding, {
         preset: options.preset,
         configPath: options.configPath,
+        resolvedConfig: options.resolvedConfig,
         chain: options.chain,
       });
       return;
@@ -277,6 +276,7 @@ export async function interactivePick(
     await resume(session, targetTool, 'inline', forwarding, {
       preset: options.preset,
       configPath: options.configPath,
+      resolvedConfig: options.resolvedConfig,
       chain: options.chain,
     });
   } catch (error) {
