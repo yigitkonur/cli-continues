@@ -162,6 +162,8 @@ Not every handoff needs to be a novel. Four presets control how much detail goes
 continues resume abc123 --preset full
 ```
 
+On POSIX, handoffs whose inline prompt exceeds 64 KiB in UTF-8 bytes automatically use `.continues-handoff.md` as a reference instead. The full extracted context stays in the file; `--reference` also forces this mode for shorter sessions.
+
 ### YAML config
 
 For per-project defaults, drop a `.continues.yml` in your project root:
