@@ -15,12 +15,14 @@ import { getExtraCommandArgs } from './commands/_shared.js';
 import { dumpCommand } from './commands/dump.js';
 import { inspectSession } from './commands/inspect.js';
 import { listCommand } from './commands/list.js';
+import { positiveInteger, presetName, sourceName } from './commands/options.js';
 import { interactivePick } from './commands/pick.js';
 import { resumeBySource } from './commands/quick-resume.js';
 import { rebuildCommand } from './commands/rebuild.js';
 import { resumeCommand } from './commands/resume-cmd.js';
 import { scanCommand } from './commands/scan.js';
-import { setLogLevel } from './logger.js';
+import { type ConfigOptions, resolveConfig } from './config/index.js';
+import { getLogLevel, setLogLevel } from './logger.js';
 import { ALL_TOOLS, adapters, SOURCE_HELP } from './parsers/registry.js';
 
 function splitTailArgs(args: string[]): { commandArgs: string[]; tailArgs: string[] } {
@@ -36,6 +38,9 @@ const rawUserArgs = process.argv.slice(2);
 const { commandArgs, tailArgs } = splitTailArgs(rawUserArgs);
 
 const program = new Command();
+
+let handoffOptions: ConfigOptions;
+
 const _require = createRequire(import.meta.url);
 const { version: VERSION } = _require('../package.json') as { version: string };
 
@@ -80,13 +85,25 @@ program
   .option('--verbose', 'Show info-level logs')
   .option('--debug', 'Show debug-level logs')
   .option('--config <path>', 'Path to .continues.yml config file')
-  .option('--preset <name>', 'Verbosity preset for inspect/dump output: minimal, standard, verbose, full', 'standard')
+  .option('--preset <name>', 'Verbosity preset: minimal, standard (default), verbose, full', presetName)
   .option('--no-chain', 'Disable compacted-session chaining in handoff extraction')
   .helpOption('-h, --help', 'Display help for command')
   .hook('preAction', () => {
-    const opts = program.opts();
+    const opts = program.opts<{
+      debug?: boolean;
+      verbose?: boolean;
+      config?: string;
+      preset?: string;
+      chain?: boolean;
+    }>();
     if (opts.debug) setLogLevel('debug');
     else if (opts.verbose) setLogLevel('info');
+    else if (getLogLevel() === 'silent') setLogLevel('warn');
+
+    // Help and version bypass this hook. Read explicit files once, before any chdir.
+    const { preset, chain, config: configPath } = opts;
+    handoffOptions =
+      configPath === undefined ? { preset, chain } : { resolvedConfig: resolveConfig({ configPath, preset, chain }) };
   })
   .addHelpText(
     'after',
@@ -130,14 +147,11 @@ Aliases:
 
 // Default command - Interactive TUI
 program.option('-a, --all', 'Show all sessions globally (skip directory filtering)').action(async (options) => {
-  const globalOptions = program.opts();
   await interactivePick(
     {
       all: options.all,
       forwardArgs: tailArgs,
-      preset: globalOptions.preset as string | undefined,
-      configPath: globalOptions.config as string | undefined,
-      chain: globalOptions.chain as boolean | undefined,
+      ...handoffOptions,
     },
     cliContext,
   );
@@ -147,7 +161,7 @@ program.option('-a, --all', 'Show all sessions globally (skip directory filterin
 program
   .command('pick')
   .description('Interactive session picker (TUI mode)')
-  .option('-s, --source <source>', SOURCE_HELP)
+  .option('-s, --source <source>', SOURCE_HELP, sourceName)
   .option('-a, --all', 'Show all sessions globally (skip directory filtering)')
   .option('--no-tui', 'Disable TUI, use plain text')
   .option('--rebuild', 'Force rebuild session index')
@@ -155,14 +169,11 @@ program
   .allowExcessArguments(true)
   .action(async (options, command: Command) => {
     const rawForwardArgs = getExtraCommandArgs(command, 0);
-    const globalOptions = program.opts();
     await interactivePick(
       {
         ...options,
         forwardArgs: [...rawForwardArgs, ...tailArgs],
-        preset: globalOptions.preset as string | undefined,
-        configPath: globalOptions.config as string | undefined,
-        chain: globalOptions.chain as boolean | undefined,
+        ...handoffOptions,
       },
       cliContext,
     );
@@ -173,8 +184,8 @@ program
   .command('list')
   .alias('ls')
   .description('List all sessions in table format')
-  .option('-s, --source <source>', SOURCE_HELP)
-  .option('-n, --limit <number>', 'Limit number of sessions', '50')
+  .option('-s, --source <source>', SOURCE_HELP, sourceName)
+  .option('-n, --limit <number>', 'Limit number of sessions', positiveInteger, 50)
   .option('--json', 'Output as JSON array')
   .option('--jsonl', 'Output as JSONL')
   .option('--rebuild', 'Force rebuild session index')
@@ -195,14 +206,11 @@ program
   .allowExcessArguments(true)
   .action(async (sessionId, options, command: Command) => {
     const rawForwardArgs = getExtraCommandArgs(command, 1);
-    const globalOptions = program.opts();
     await resumeCommand(
       sessionId,
       {
         ...options,
-        preset: globalOptions.preset as string | undefined,
-        configPath: globalOptions.config as string | undefined,
-        chain: globalOptions.chain as boolean | undefined,
+        ...handoffOptions,
       },
       cliContext,
       { rawArgs: rawForwardArgs, tailArgs },
@@ -230,19 +238,16 @@ program
 program
   .command('dump <source|all> <directory>')
   .description('Bulk export sessions to markdown or JSON files')
-  .option('--preset <name>', 'Verbosity preset for export detail: minimal, standard, verbose, full', 'standard')
   .option('--json', 'Output as JSON instead of markdown')
-  .option('--limit <number>', 'Limit number of sessions')
+  .option('--limit <number>', 'Limit number of sessions', positiveInteger)
   .option('--rebuild', 'Force rebuild session index')
   .action(async (sourceOrAll, directory, options) => {
-    const globalOptions = program.opts();
     await dumpCommand(
       sourceOrAll,
       directory,
       {
         ...options,
-        configPath: globalOptions.config as string | undefined,
-        chain: globalOptions.chain as boolean | undefined,
+        ...handoffOptions,
       },
       cliContext,
     );
@@ -252,26 +257,28 @@ program
 program
   .command('inspect <session-id>')
   .description('Inspect a session and show parsing diagnostics')
-  .option('--truncate <n>', 'Compact output truncated to N chars per line', parseInt)
+  .option('--truncate <n>', 'Compact output truncated to N chars per line', positiveInteger)
   .option('--write-md [path]', 'Write markdown output to file')
   .action(async (sessionId: string, opts: { truncate?: number; writeMd?: string | boolean }) => {
-    // Inherit --preset from global options (subcommand duplication causes Commander scoping bug)
-    const globalOptions = program.opts();
-    const globalPreset = globalOptions.preset as string | undefined;
-    const globalChain = globalOptions.chain as boolean | undefined;
-    await inspectSession(sessionId, { ...opts, preset: globalPreset, chain: globalChain });
+    await inspectSession(sessionId, { ...opts, ...handoffOptions });
   });
 
 // Quick resume commands for each tool — generated from the adapter registry
 for (const tool of ALL_TOOLS) {
   const adapter = adapters[tool];
   program
-    .command(`${tool} [n]`)
+    .command(tool)
+    .argument('[n]', 'Session number', positiveInteger, 1)
     .description(`Resume Nth newest ${adapter.label} session (default: 1)`)
-    .action(async (n = '1') => {
-      await resumeBySource(tool, parseInt(n, 10));
+    .action(async (n: number) => {
+      await resumeBySource(tool, n);
     });
 }
 
 // Parse and run
-program.parse([process.argv[0], process.argv[1], ...commandArgs]);
+try {
+  await program.parseAsync(commandArgs, { from: 'user' });
+} catch (error) {
+  console.error('Error:', error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+}

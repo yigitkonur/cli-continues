@@ -62,13 +62,13 @@ export const logger = {
 
   info(...args: unknown[]): void {
     if (shouldLog('info')) {
-      console.info(`[continues:info] ${formatArgs(args)}`);
+      console.error(`[continues:info] ${formatArgs(args)}`);
     }
   },
 
   debug(...args: unknown[]): void {
     if (shouldLog('debug')) {
-      console.debug(`[continues:debug] ${formatArgs(args)}`);
+      console.error(`[continues:debug] ${formatArgs(args)}`);
     }
   },
 };

@@ -19,6 +19,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
+import { ContinuesError, StorageError } from '../errors.js';
 import { logger } from '../logger.js';
 
 // ── Zod Schema ──────────────────────────────────────────────────────────────
@@ -510,8 +511,8 @@ function deepMerge<T extends Record<string, unknown>>(base: T, overrides: Record
 export function getPreset(name: string): VerbosityConfig {
   const key = name as PresetName;
   const preset = PRESETS[key];
-  if (!preset) {
-    throw new Error(`Unknown verbosity preset "${name}". Valid presets: ${Object.keys(PRESETS).join(', ')}`);
+  if (!Object.hasOwn(PRESETS, key)) {
+    throw new ContinuesError(`Unknown verbosity preset "${name}". Valid presets: ${Object.keys(PRESETS).join(', ')}`);
   }
   return structuredClone(preset);
 }
@@ -526,22 +527,33 @@ export function mergeConfig(base: VerbosityConfig, overrides: Partial<VerbosityC
  * Unknown fields are stripped. Invalid fields fall back to defaults from the
  * selected preset (or `standard` if no preset is specified).
  */
-function parseUserConfig(raw: unknown): VerbosityConfig {
+function parseUserConfig(raw: unknown, strict: boolean, preset?: string): VerbosityConfig {
   if (!isPlainObject(raw)) {
-    logger.warn('Config file is not a plain object, using standard preset');
-    return getPreset('standard');
+    if (strict) throw new ContinuesError('Expected a configuration object');
+    logger.warn('Config file is not a plain object, using preset defaults');
+    return getPreset(preset ?? 'standard');
+  }
+
+  if (strict && raw.preset !== undefined && !PresetNameSchema.safeParse(raw.preset).success) {
+    throw new ContinuesError('Invalid preset');
   }
 
   // Determine which preset to use as the base
-  const presetName = typeof raw.preset === 'string' && raw.preset in PRESETS ? (raw.preset as PresetName) : 'standard';
+  const presetName =
+    preset ?? (typeof raw.preset === 'string' && Object.hasOwn(PRESETS, raw.preset) ? raw.preset : 'standard');
   const base = getPreset(presetName);
 
   // Merge user overrides onto the preset base, then validate
-  const merged = deepMerge(base, raw as Record<string, unknown>);
+  const merged = deepMerge(base, preset ? { ...raw, preset } : raw);
   const result = VerbosityConfigSchema.safeParse(merged);
 
   if (result.success) {
     return result.data;
+  }
+
+  if (strict) {
+    const issues = result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
+    throw new ContinuesError(issues.join(', '));
   }
 
   // Validation failed — log issues and return the base preset
@@ -562,34 +574,40 @@ function parseUserConfig(raw: unknown): VerbosityConfig {
  * Partial configs are deep-merged over the selected preset defaults,
  * so users only need to specify the fields they want to change.
  */
-export function loadConfig(configPath?: string): VerbosityConfig {
-  const candidates: string[] = [];
-
-  if (configPath) {
-    candidates.push(path.resolve(configPath));
-  }
-
-  candidates.push(path.resolve(process.cwd(), '.continues.yml'));
-  candidates.push(path.join(os.homedir(), '.continues', 'config.yml'));
+export function loadConfig(configPath?: string, preset?: string): VerbosityConfig {
+  const explicit = configPath !== undefined;
+  const candidates = explicit
+    ? [path.resolve(configPath)]
+    : [path.resolve('.continues.yml'), path.join(os.homedir(), '.continues', 'config.yml')];
 
   for (const filePath of candidates) {
-    if (!fs.existsSync(filePath)) {
-      logger.debug('Config not found:', filePath);
-      continue;
-    }
-
     try {
-      const content = fs.readFileSync(filePath, 'utf8');
-      const raw = YAML.parse(content) as unknown;
+      const raw: unknown = YAML.parse(fs.readFileSync(filePath, 'utf8'));
+      const config = parseUserConfig(raw, explicit, preset);
       logger.info('Loaded config from', filePath);
-      return parseUserConfig(raw);
+      return config;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      logger.warn(`Failed to read config at ${filePath}: ${msg}`);
-      // Continue to next candidate
+      if (explicit) {
+        const reason = err instanceof ContinuesError ? err.message : 'check the path and YAML syntax';
+        throw new StorageError(filePath, `Invalid --config (${reason})`, { cause: err });
+      }
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') logger.warn('Failed to load config at', filePath);
     }
   }
+  return getPreset(preset ?? 'standard');
+}
 
-  logger.debug('No config file found, using standard preset');
-  return getPreset('standard');
+export interface ConfigOptions {
+  preset?: string;
+  configPath?: string;
+  chain?: boolean;
+  /** Already validated by the CLI before discovery or changing directories. */
+  resolvedConfig?: VerbosityConfig;
+}
+
+export function resolveConfig(options: ConfigOptions = {}): VerbosityConfig {
+  if (options.resolvedConfig) return options.resolvedConfig;
+  const config = loadConfig(options.configPath, options.preset);
+  if (options.chain === false) config.agents.claude.chainCompactedHistory = false;
+  return config;
 }

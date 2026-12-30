@@ -1,20 +1,25 @@
-import { createHash } from 'crypto';
-import * as fs from 'fs';
-import * as path from 'path';
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import type { VerbosityConfig } from '../config/index.js';
-import { UnknownSourceError } from '../errors.js';
+import { IndexError, UnknownSourceError } from '../errors.js';
 import { logger } from '../logger.js';
 import { ALL_TOOLS, adapters } from '../parsers/registry.js';
-import type { SessionContext, SessionParseOptions, SessionSource, UnifiedSession } from '../types/index.js';
+import {
+  isSessionSource,
+  type SessionContext,
+  type SessionParseOptions,
+  type SessionSource,
+  type UnifiedSession,
+} from '../types/index.js';
+import { discover, selectSession } from './discovery.js';
 import { homeDir } from './parser-helpers.js';
+import { discardSnapshot, publishSnapshot, readSnapshot } from './session-cache.js';
 import { matchesCwd } from './slug.js';
 
 const CONTINUES_DIR = path.join(homeDir(), '.continues');
 const INDEX_FILE = path.join(CONTINUES_DIR, 'sessions.jsonl');
 const CONTEXTS_DIR = path.join(CONTINUES_DIR, 'contexts');
-
-// Cache TTL in milliseconds (5 minutes)
-const INDEX_TTL = 5 * 60 * 1000;
 
 // Prefix for the env fingerprint line stored in the index file
 const ENV_FINGERPRINT_PREFIX = '#env:';
@@ -44,24 +49,8 @@ function computeEnvFingerprint(source?: SessionSource): string {
   return createHash('sha256').update(parts.sort().join('|')).digest('hex');
 }
 
-/**
- * Read the env fingerprint stored in the first line of the index file.
- */
-function readStoredFingerprint(indexFile: string): string | null {
-  try {
-    const content = fs.readFileSync(indexFile, 'utf8');
-    const firstLine = content.slice(0, content.indexOf('\n'));
-    if (firstLine.startsWith(ENV_FINGERPRINT_PREFIX)) {
-      return firstLine.slice(ENV_FINGERPRINT_PREFIX.length);
-    }
-    return null;
-  } catch (err) {
-    logger.debug('index: failed to read stored fingerprint', err);
-    return null;
-  }
-}
-
 function sourceIndexFile(source: SessionSource): string {
+  if (!isSessionSource(source)) throw new UnknownSourceError(source);
   return path.join(CONTINUES_DIR, `sessions.${source}.jsonl`);
 }
 
@@ -75,9 +64,9 @@ function serializeSessions(sessions: UnifiedSession[]): string[] {
   );
 }
 
-function writeIndexFile(indexFile: string, sessions: UnifiedSession[], source?: SessionSource): void {
+function writeIndexFile(indexFile: number, sessions: UnifiedSession[], source?: SessionSource): void {
   const fingerprint = `${ENV_FINGERPRINT_PREFIX}${computeEnvFingerprint(source)}`;
-  fs.writeFileSync(indexFile, fingerprint + '\n' + serializeSessions(sessions).join('\n') + '\n');
+  fs.writeFileSync(indexFile, `${fingerprint}\n${serializeSessions(sessions).join('\n')}\n`);
 }
 
 /**
@@ -86,7 +75,7 @@ function writeIndexFile(indexFile: string, sessions: UnifiedSession[], source?: 
 export function ensureDirectories(): void {
   try {
     if (!fs.existsSync(CONTINUES_DIR)) {
-      fs.mkdirSync(CONTINUES_DIR, { recursive: true });
+      fs.mkdirSync(CONTINUES_DIR, { recursive: true, mode: 0o700 });
     }
     if (!fs.existsSync(CONTEXTS_DIR)) {
       fs.mkdirSync(CONTEXTS_DIR, { recursive: true });
@@ -96,66 +85,57 @@ export function ensureDirectories(): void {
   }
 }
 
-/**
- * Check if index needs rebuilding
- */
+function freshIndex(source?: SessionSource) {
+  const file = source === undefined ? INDEX_FILE : sourceIndexFile(source);
+  return readSnapshot(file, source, `${ENV_FINGERPRINT_PREFIX}${computeEnvFingerprint(source)}`);
+}
+
 export function indexNeedsRebuild(source?: SessionSource): boolean {
-  const indexFile = source ? sourceIndexFile(source) : INDEX_FILE;
-  try {
-    const stats = fs.statSync(indexFile);
-    const age = Date.now() - stats.mtime.getTime();
-    if (age > INDEX_TTL) return true;
+  return freshIndex(source) === null;
+}
 
-    // Rebuild if env vars affecting storage paths have changed
-    const stored = readStoredFingerprint(indexFile);
-    if (stored !== computeEnvFingerprint(source)) {
-      logger.debug('index: env fingerprint changed, rebuilding');
-      return true;
-    }
+/** Best-effort synchronous lookup, including readable rows from stale caches. */
+export function loadIndex(source?: SessionSource): UnifiedSession[] {
+  return readSnapshot(source === undefined ? INDEX_FILE : sourceIndexFile(source), source)?.sessions ?? [];
+}
 
-    return false;
-  } catch (err) {
-    logger.debug('index: cache stale check failed', err);
-    return true; // File doesn't exist or can't be read
+function publish(sessions: UnifiedSession[], source?: SessionSource, mtimeMs?: number): boolean {
+  const file = source === undefined ? INDEX_FILE : sourceIndexFile(source);
+  return publishSnapshot(file, (fd) => writeIndexFile(fd, sessions, source), mtimeMs);
+}
+
+/** Refresh only successful snapshots. Never cache a partial scan as a complete index. */
+export async function rebuildIndex() {
+  const { sessions, failed } = await discover(Object.values(adapters));
+  ensureDirectories();
+  const cached = !failed.length && publish(sessions);
+  if (failed.length) discardSnapshot(INDEX_FILE);
+  const groups = new Map<SessionSource, UnifiedSession[]>();
+  for (const session of sessions) {
+    const rows = groups.get(session.source) ?? [];
+    rows.push(session);
+    groups.set(session.source, rows);
   }
+  const missed: SessionSource[] = [];
+  for (const source of ALL_TOOLS) {
+    if (failed.includes(source)) continue;
+    if (!publish(groups.get(source) ?? [], source)) missed.push(source);
+  }
+  if ((!cached && !failed.length) || missed.length) {
+    logger.warn('Could not persist the complete session cache. Using scanned sessions.');
+  }
+  return { sessions, cached, failed, missed };
 }
 
 /**
  * Build the unified session index
  */
 export async function buildIndex(force = false): Promise<UnifiedSession[]> {
-  ensureDirectories();
-
-  // Check if we can use cached index
-  if (!force && !indexNeedsRebuild()) {
-    return loadIndex();
+  if (!force) {
+    const cached = freshIndex();
+    if (cached) return cached.sessions;
   }
-
-  // Parse all sessions from all sources in parallel — use allSettled so one
-  // broken parser doesn't crash the entire CLI
-  const results = await Promise.allSettled(Object.values(adapters).map((a) => a.parseSessions()));
-
-  const allSessions = results
-    .filter((r): r is PromiseFulfilledResult<UnifiedSession[]> => r.status === 'fulfilled')
-    .flatMap((r) => r.value);
-
-  // Sort by updated time (newest first)
-  allSessions.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
-
-  // Write to index file — first line is the env fingerprint
-  writeIndexFile(INDEX_FILE, allSessions);
-
-  const sessionsBySource = new Map<SessionSource, UnifiedSession[]>();
-  for (const session of allSessions) {
-    const sourceSessions = sessionsBySource.get(session.source) ?? [];
-    sourceSessions.push(session);
-    sessionsBySource.set(session.source, sourceSessions);
-  }
-  for (const source of ALL_TOOLS) {
-    writeIndexFile(sourceIndexFile(source), sessionsBySource.get(source) ?? [], source);
-  }
-
-  return allSessions;
+  return (await rebuildIndex()).sessions;
 }
 
 /**
@@ -166,59 +146,36 @@ export async function buildSourceIndex(
   force = false,
   parseOptions: SessionParseOptions = { lightweight: true },
 ): Promise<UnifiedSession[]> {
-  ensureDirectories();
-
-  if (!force && !indexNeedsRebuild(source)) {
-    return loadIndex(source);
+  if (!isSessionSource(source)) throw new UnknownSourceError(source);
+  const { limit, cwd, lightweight } = parseOptions;
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+    throw new IndexError('Session limit must be a positive integer');
+  }
+  // Scoped requests cannot satisfy a complete cache, and a lightweight hit
+  // cannot satisfy a request for exact metadata.
+  const scoped = cwd !== undefined || limit !== undefined;
+  if (!force && !scoped) {
+    if (lightweight) {
+      const cached = freshIndex(source);
+      if (cached) return cached.sessions;
+    }
+    const global = freshIndex();
+    if (global) {
+      const sessions = global.sessions.filter((session) => session.source === source);
+      publish(sessions, source, global.mtimeMs);
+      return sessions;
+    }
   }
 
-  // If the global cache is fresh, derive the source cache from it instead of parsing.
-  if (!force && !indexNeedsRebuild()) {
-    const sourceSessions = loadIndex().filter((session) => session.source === source);
-    writeIndexFile(sourceIndexFile(source), sourceSessions, source);
-    return sourceSessions;
+  const { sessions, failed } = await discover([adapters[source]], parseOptions);
+  if (!scoped && !failed.length) {
+    ensureDirectories();
+    if (!publish(sessions, source)) {
+      logger.warn(`Could not persist the ${source} session cache. Using scanned sessions.`);
+    }
+    if (force) discardSnapshot(INDEX_FILE);
   }
-
-  const adapter = adapters[source];
-  if (!adapter) return [];
-
-  const sessions = await adapter.parseSessions(parseOptions);
-  sessions.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
-  writeIndexFile(sourceIndexFile(source), sessions, source);
   return sessions;
-}
-
-/**
- * Load sessions from the index file
- */
-export function loadIndex(source?: SessionSource): UnifiedSession[] {
-  const indexFile = source ? sourceIndexFile(source) : INDEX_FILE;
-  try {
-    const content = fs.readFileSync(indexFile, 'utf8');
-    const lines = content
-      .trim()
-      .split('\n')
-      .filter((l) => l && !l.startsWith(ENV_FINGERPRINT_PREFIX));
-
-    return lines.flatMap((line) => {
-      try {
-        const parsed = JSON.parse(line);
-        return [
-          {
-            ...parsed,
-            createdAt: new Date(parsed.createdAt),
-            updatedAt: new Date(parsed.updatedAt),
-          } as UnifiedSession,
-        ];
-      } catch (err) {
-        logger.debug('index: skipping corrupted line in cache', err);
-        return []; // Skip corrupted lines
-      }
-    });
-  } catch (err) {
-    logger.debug('index: cannot read cache file', indexFile, err);
-    return []; // File doesn't exist or can't be read
-  }
 }
 
 /**
@@ -247,8 +204,8 @@ export async function getSessionsByCwd(cwd: string, forceRebuild = false): Promi
  * Find a session by ID
  */
 export async function findSession(id: string): Promise<UnifiedSession | null> {
-  const all = await getAllSessions();
-  return all.find((s) => s.id === id || s.id.startsWith(id)) || null;
+  if (!id.trim()) return null;
+  return selectSession(await getAllSessions(), id);
 }
 
 /**
@@ -304,13 +261,5 @@ export function formatSession(session: UnifiedSession): string {
  * Format sessions as JSONL for output
  */
 export function sessionsToJsonl(sessions: UnifiedSession[]): string {
-  return sessions
-    .map((s) =>
-      JSON.stringify({
-        ...s,
-        createdAt: s.createdAt.toISOString(),
-        updatedAt: s.updatedAt.toISOString(),
-      }),
-    )
-    .join('\n');
+  return serializeSessions(sessions).join('\n');
 }
