@@ -1,6 +1,7 @@
 import * as clack from '@clack/prompts';
 import chalk from 'chalk';
-import { buildIndex } from '../utils/index.js';
+import { rebuildIndex } from '../utils/index.js';
+import { countBySource } from './discovery.js';
 
 /**
  * Rebuild the session index cache
@@ -13,24 +14,17 @@ export async function rebuildCommand(context: { isTTY: boolean }): Promise<void>
       spinner.start('Rebuilding session index...');
     }
 
-    const sessions = await buildIndex(true);
+    const { sessions, cached, missed } = await rebuildIndex();
+    const complete = cached && missed.length === 0;
+    const summary = complete
+      ? `Index rebuilt with ${sessions.length} sessions`
+      : `Scanned ${sessions.length} sessions, but the cache rebuild was incomplete.`;
+    if (!complete) process.exitCode = 1;
+    if (spinner) spinner.stop(summary);
+    else if (complete) console.log(summary);
+    else console.error(chalk.red(summary));
 
-    if (spinner) {
-      spinner.stop(`Index rebuilt with ${sessions.length} sessions`);
-    } else {
-      console.log(`Index rebuilt with ${sessions.length} sessions`);
-    }
-
-    // Show summary by source
-    const bySource = sessions.reduce(
-      (acc, s) => {
-        acc[s.source] = (acc[s.source] || 0) + 1;
-        return acc;
-      },
-      {} as Record<string, number>,
-    );
-
-    for (const [source, count] of Object.entries(bySource)) {
+    for (const [source, count] of countBySource(sessions)) {
       console.log(chalk.gray(`  ${source}: ${count} sessions`));
     }
   } catch (error) {

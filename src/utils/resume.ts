@@ -1,8 +1,7 @@
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { VerbosityConfig } from '../config/index.js';
-import { getPreset, loadConfig } from '../config/index.js';
+import { resolveConfig as resolveHandoffConfig } from '../config/index.js';
 import { ToolNotAvailableError, UnknownSourceError } from '../errors.js';
 import { logger } from '../logger.js';
 import { ALL_TOOLS, adapters } from '../parsers/registry.js';
@@ -85,34 +84,6 @@ export function getDefaultHandoffInitArgs(target: SessionSource, forwardedArgs: 
   }
 
   return defaults;
-}
-
-function resolveHandoffConfig(options?: HandoffContextOptions): VerbosityConfig {
-  const loaded = loadConfig(options?.configPath);
-
-  let config = loaded;
-  if (options?.preset) {
-    try {
-      config = getPreset(options.preset);
-    } catch {
-      // Keep loaded config when an invalid preset is provided.
-    }
-  }
-
-  if (options?.chain === false) {
-    config = {
-      ...config,
-      agents: {
-        ...config.agents,
-        claude: {
-          ...config.agents.claude,
-          chainCompactedHistory: false,
-        },
-      },
-    };
-  }
-
-  return config;
 }
 
 /**

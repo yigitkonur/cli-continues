@@ -18,30 +18,18 @@ export interface JsonlReadOptions {
   maxBytes?: number;
 }
 
-/**
- * Stream a JSONL file line by line, invoking `visitor` for each raw line
- * (without JSON.parse). Newline handling, CR trimming, and oversized-line
- * skipping are shared. Used by parsers that need their own per-line decoding
- * (e.g. recovering glued JSON objects from a single physical line).
- */
-export async function scanJsonlLines(
-  filePath: string,
-  visitor: (line: string, lineIndex: number) => 'continue' | 'stop',
-  options: JsonlReadOptions = {},
-): Promise<void> {
-  if (!fs.existsSync(filePath)) return;
+type LineVisitor = (line: string, lineIndex: number) => 'continue' | 'stop';
 
+function createLineScanner(filePath: string, visitor: LineVisitor, options: JsonlReadOptions, strict = false) {
   const maxLineChars = options.maxLineChars ?? DEFAULT_MAX_LINE_CHARS;
   const decoder = new StringDecoder('utf8');
-  const stream = fs.createReadStream(filePath);
   let lineBuffer = '';
   let lineIndex = 0;
   let skippingOversizedLine = false;
-  let stopped = false;
-  let bytesRead = 0;
 
   const finishLine = (): 'continue' | 'stop' => {
     if (skippingOversizedLine) {
+      if (strict) throw new RangeError(`Oversized JSONL record at line ${lineIndex + 1}`);
       logger.debug('jsonl: skipping oversized line at index', lineIndex, 'in', filePath);
       skippingOversizedLine = false;
       lineBuffer = '';
@@ -86,6 +74,46 @@ export async function scanJsonlLines(
     return 'continue';
   };
 
+  return {
+    push: (buffer: Buffer) => consumeText(decoder.write(buffer)),
+    finish() {
+      const remaining = decoder.end();
+      if (remaining && consumeText(remaining) === 'stop') return;
+      if (lineBuffer.length > 0 || skippingOversizedLine) finishLine();
+    },
+  };
+}
+
+/** Bounded, strict variant for synchronous library APIs. The caller owns the descriptor. */
+export function scanJsonlLinesSync(filePath: string, fd: number, visitor: LineVisitor): void {
+  const scanner = createLineScanner(filePath, visitor, {}, true);
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  while (true) {
+    const size = fs.readSync(fd, buffer);
+    if (!size) break;
+    if (scanner.push(buffer.subarray(0, size)) === 'stop') return;
+  }
+  scanner.finish();
+}
+
+/**
+ * Stream a JSONL file line by line, invoking `visitor` for each raw line
+ * (without JSON.parse). Newline handling, CR trimming, and oversized-line
+ * skipping are shared. Used by parsers that need their own per-line decoding
+ * (e.g. recovering glued JSON objects from a single physical line).
+ */
+export async function scanJsonlLines(
+  filePath: string,
+  visitor: LineVisitor,
+  options: JsonlReadOptions = {},
+): Promise<void> {
+  if (!fs.existsSync(filePath)) return;
+
+  const scanner = createLineScanner(filePath, visitor, options);
+  const stream = fs.createReadStream(filePath);
+  let stopped = false;
+  let bytesRead = 0;
+
   try {
     for await (const chunk of stream) {
       let buffer = chunk as Buffer;
@@ -95,7 +123,7 @@ export async function scanJsonlLines(
       }
       bytesRead += buffer.length;
 
-      if (buffer.length > 0 && consumeText(decoder.write(buffer)) === 'stop') {
+      if (buffer.length > 0 && scanner.push(buffer) === 'stop') {
         stopped = true;
       }
 
@@ -105,16 +133,7 @@ export async function scanJsonlLines(
       }
     }
 
-    if (!stopped) {
-      const remaining = decoder.end();
-      if (remaining && consumeText(remaining) === 'stop') {
-        stopped = true;
-      }
-
-      if (!stopped && (lineBuffer.length > 0 || skippingOversizedLine)) {
-        finishLine();
-      }
-    }
+    if (!stopped) scanner.finish();
   } catch (err) {
     logger.debug('jsonl: failed to stream', filePath, err);
   }

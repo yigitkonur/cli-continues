@@ -6,11 +6,11 @@
  * Designed for verifying that nothing is silently dropped during extraction.
  */
 
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import chalk from 'chalk';
-import * as fs from 'fs';
-import * as path from 'path';
 import type { VerbosityConfig } from '../config/index.js';
-import { getPreset, loadConfig } from '../config/index.js';
+import { resolveConfig } from '../config/index.js';
 import { adapters } from '../parsers/registry.js';
 import type { ReasoningStep, SessionContext, UnifiedSession } from '../types/index.js';
 import { classifyToolName } from '../types/tool-names.js';
@@ -612,7 +612,7 @@ function renderTruncated(
  */
 export async function inspectSession(
   sessionIdOrShort: string,
-  opts: { preset?: string; truncate?: number; writeMd?: string | boolean; chain?: boolean },
+  opts: { preset?: string; configPath?: string; truncate?: number; writeMd?: string | boolean; chain?: boolean },
 ): Promise<void> {
   // 1. Find session
   const session = await findSession(sessionIdOrShort);
@@ -622,27 +622,7 @@ export async function inspectSession(
     return;
   }
 
-  const presetName = opts.preset || 'standard';
-  let config: VerbosityConfig;
-  try {
-    config = getPreset(presetName);
-  } catch {
-    // Fall back to loaded config if preset name is invalid
-    config = loadConfig();
-  }
-
-  if (opts.chain === false) {
-    config = {
-      ...config,
-      agents: {
-        ...config.agents,
-        claude: {
-          ...config.agents.claude,
-          chainCompactedHistory: false,
-        },
-      },
-    };
-  }
+  const config: VerbosityConfig = resolveConfig(opts);
 
   // 2. Read raw events (format-aware)
   const format = getSessionFormat(session.source, session);
@@ -753,7 +733,7 @@ export async function inspectSession(
     output.push(renderReasoningChain(context.sessionNotes.reasoningSteps));
   }
 
-  output.push(renderMarkdownOutput(markdownStats, presetName));
+  output.push(renderMarkdownOutput(markdownStats, config.preset));
   output.push(renderConversionSummary(mainSize, subagentFiles, toolResultFiles, events, markdownStats, context));
 
   console.log(output.join('\n'));

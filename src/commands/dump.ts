@@ -2,15 +2,15 @@
  * `continues dump <source|all> <directory>` — bulk export sessions to files.
  */
 
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import chalk from 'chalk';
-import * as fs from 'fs';
 import ora from 'ora';
-import * as path from 'path';
 import type { VerbosityConfig } from '../config/index.js';
-import { getPreset, loadConfig } from '../config/index.js';
-import { ALL_TOOLS, adapters } from '../parsers/registry.js';
-import type { SessionSource, UnifiedSession } from '../types/index.js';
-import { getAllSessions, getSessionsBySource } from '../utils/index.js';
+import { resolveConfig } from '../config/index.js';
+import { extractContext } from '../utils/index.js';
+import { loadSessions } from './discovery.js';
+import { sourceName } from './options.js';
 
 /**
  * Dump sessions to files in a directory.
@@ -21,51 +21,24 @@ export async function dumpCommand(
   options: {
     preset?: string;
     json?: boolean;
-    limit?: string;
+    limit?: number;
     rebuild?: boolean;
     configPath?: string;
     chain?: boolean;
   },
   context: { isTTY: boolean },
 ): Promise<void> {
-  let spinner: ReturnType<typeof ora> | null = null;
   try {
-    // Validate source
-    const isAll = sourceOrAll === 'all';
-    if (!isAll && !ALL_TOOLS.includes(sourceOrAll as SessionSource)) {
-      console.error(chalk.red(`Invalid source: ${sourceOrAll}`));
-      console.error(chalk.gray(`Valid sources: all, ${ALL_TOOLS.join(', ')}`));
-      process.exitCode = 1;
-      return;
-    }
-
-    // Get sessions
-    spinner = context.isTTY ? ora('Loading sessions...').start() : null;
-
-    let sessions: UnifiedSession[];
-    if (isAll) {
-      sessions = await getAllSessions(options.rebuild);
-    } else {
-      sessions = await getSessionsBySource(sourceOrAll as SessionSource, options.rebuild);
-    }
-
-    if (spinner) spinner.stop();
+    const source = sourceOrAll === 'all' ? undefined : sourceName(sourceOrAll);
+    const config: VerbosityConfig = resolveConfig(options);
+    let sessions = await loadSessions(source, options.rebuild, context.isTTY ? ora('Loading sessions...') : undefined);
 
     if (sessions.length === 0) {
       console.log(chalk.yellow('No sessions found.'));
       return;
     }
 
-    // Apply limit
-    const limit = options.limit ? parseInt(options.limit, 10) : undefined;
-    if (limit !== undefined && (!Number.isFinite(limit) || limit <= 0)) {
-      console.error(chalk.red('--limit must be a positive integer'));
-      process.exitCode = 1;
-      return;
-    }
-    if (limit && limit > 0) {
-      sessions = sessions.slice(0, limit);
-    }
+    if (options.limit !== undefined) sessions = sessions.slice(0, options.limit);
 
     // Create directory (mkdirSync with recursive handles existing dirs)
     const targetDir = path.resolve(directory);
@@ -76,28 +49,6 @@ export async function dumpCommand(
       console.error((err as Error).message);
       process.exitCode = 1;
       return;
-    }
-
-    // Get preset config
-    const presetName = options.preset || 'standard';
-    let config: VerbosityConfig;
-    try {
-      config = getPreset(presetName);
-    } catch {
-      config = loadConfig(options.configPath);
-    }
-
-    if (options.chain === false) {
-      config = {
-        ...config,
-        agents: {
-          ...config.agents,
-          claude: {
-            ...config.agents.claude,
-            chainCompactedHistory: false,
-          },
-        },
-      };
     }
 
     // Export sessions
@@ -124,12 +75,7 @@ export async function dumpCommand(
           const json = JSON.stringify(session, null, 2);
           fs.writeFileSync(filepath, json, 'utf8');
         } else {
-          // Markdown export - reuse adapter's extractContext
-          const adapter = adapters[session.source];
-          if (!adapter) {
-            throw new Error(`No adapter found for source: ${session.source}`);
-          }
-          const ctx = await adapter.extractContext(session, config);
+          const ctx = await extractContext(session, config);
           fs.writeFileSync(filepath, ctx.markdown, 'utf8');
         }
         successCount++;
@@ -167,7 +113,6 @@ export async function dumpCommand(
       process.exitCode = 1;
     }
   } catch (error) {
-    spinner?.stop();
     console.error(chalk.red('Error:'), (error as Error).message);
     process.exitCode = 1;
   }

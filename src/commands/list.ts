@@ -2,31 +2,24 @@ import chalk from 'chalk';
 import ora from 'ora';
 import { formatSessionColored } from '../display/format.js';
 import { showNoSessionsHelp } from '../display/help.js';
-import type { SessionSource, UnifiedSession } from '../types/index.js';
-import { getAllSessions, getSessionsBySource, sessionsToJsonl } from '../utils/index.js';
+import type { SessionSource } from '../types/index.js';
+import { sessionsToJsonl } from '../utils/index.js';
+import { loadSessions } from './discovery.js';
 
 /**
  * List sessions command handler
  */
 export async function listCommand(
-  options: { source?: string; limit: string; json?: boolean; jsonl?: boolean; rebuild?: boolean },
+  options: { source?: SessionSource; limit: number; json?: boolean; jsonl?: boolean; rebuild?: boolean },
   context: { isTTY: boolean },
 ): Promise<void> {
   try {
-    // Use simple spinner for non-interactive
-    const spinner = context.isTTY && !options.json && !options.jsonl ? ora('Loading sessions...').start() : null;
-
-    let sessions: UnifiedSession[];
-    if (options.source) {
-      sessions = await getSessionsBySource(options.source as SessionSource, options.rebuild);
-    } else {
-      sessions = await getAllSessions(options.rebuild);
-    }
-
-    if (spinner) spinner.stop();
-
-    const limit = parseInt(options.limit, 10);
-    const displaySessions = sessions.slice(0, limit);
+    const sessions = await loadSessions(
+      options.source,
+      options.rebuild,
+      context.isTTY && !options.json && !options.jsonl ? ora('Loading sessions...') : undefined,
+    );
+    const displaySessions = sessions.slice(0, options.limit);
 
     if (options.json) {
       console.log(JSON.stringify(displaySessions, null, 2));

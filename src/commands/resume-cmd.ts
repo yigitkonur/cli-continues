@@ -27,8 +27,7 @@ export async function resumeCommand(
 ): Promise<void> {
   try {
     const spinner = context.isTTY && !options.noTui ? ora('Finding session...').start() : null;
-    const session = await findSession(sessionId);
-    if (spinner) spinner.stop();
+    const session = await findSession(sessionId).finally(() => spinner?.stop());
 
     if (!session) {
       // Try to find similar sessions

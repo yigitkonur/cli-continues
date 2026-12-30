@@ -109,6 +109,10 @@ continues scan                          # discovery stats
 continues scan --rebuild                # force re-index
 ```
 
+Use a full session ID or a unique prefix with `resume` and `inspect`. An exact ID wins over longer IDs with the same prefix. An ambiguous prefix or blank ID exits with an error before launching a tool or writing a handoff. Use `continues list --json` to see full IDs.
+
+`--limit`, `--truncate` and quick-resume session numbers must be positive decimal integers. Unknown sources and presets fail before discovery. Diagnostics go to stderr, so `--debug` works with JSON and JSONL pipelines.
+
 ### Inspect (for debugging)
 
 See exactly what gets parsed and what ends up in the handoff:
@@ -172,6 +176,8 @@ shell:
 
 Resolution order: `--config <path>` → `.continues.yml` in cwd → `~/.continues/config.yml` → `standard` preset. See `.continues.example.yml` for the full reference.
 
+An explicit `--config` path is resolved from the directory where you ran the command. Missing, unreadable or invalid explicit files produce an error. For inspect, dump and cross-tool handoff, `--preset` selects the base settings while the YAML file can still override individual fields. `--no-chain` takes precedence over the file.
+
 ## What gets extracted
 
 Every tool stores sessions differently — different formats, different schemas, different paths. Here's what `continues` reads:
@@ -195,7 +201,11 @@ Every tool stores sessions differently — different formats, different schemas,
 | Kimi CLI | JSONL + JSON | `~/.kimi/sessions/` |
 | Qwen Code | JSONL | `~/.qwen/projects/*/chats/` |
 
-All reads are **read-only** — `continues` never modifies your session files. Index cached at `~/.continues/sessions.jsonl` (5-min TTL, auto-refresh).
+All reads are **read-only** — `continues` never modifies your session files. The global index lives at `~/.continues/sessions.jsonl`. Single-tool queries use `sessions.<source>.jsonl` in the same directory. Each file is replaced atomically, expires after five minutes and is invalidated when its storage environment changes.
+
+If a snapshot is malformed, discovery rebuilds it. A failed adapter leaves its previous source snapshot intact and the next global query retries discovery. A successful scan with zero sessions clears old results. A forced source refresh invalidates the global index.
+
+If the cache directory is unwritable, `list` and `scan` still show available sessions and warn on stderr. Use `continues rebuild` to check persistence explicitly. It exits nonzero if a parser fails or a cache file cannot be saved.
 
 ### Tool activity in handoffs
 
