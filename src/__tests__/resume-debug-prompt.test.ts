@@ -94,6 +94,46 @@ describe('crossToolResume debug prompt mode', () => {
     expect(spawnMock).not.toHaveBeenCalled();
   });
 
+  it('uses a compact reference for large inline prompts and preserves the full handoff file', async () => {
+    const session = makeSession(cwd);
+    const markdown = '# Long handoff\n' + 'x'.repeat(140 * 1024);
+    extractContextMock.mockResolvedValue({ ...makeContext(session), markdown });
+
+    await crossToolResume(session, 'codex', 'inline', undefined, { debugPrompt: true });
+
+    const output = logSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+    expect(output).toContain('Read `.continues-handoff.md` first');
+    expect(Buffer.byteLength(output, 'utf8')).toBeLessThan(64 * 1024);
+    expect(fs.readFileSync(path.join(cwd, '.continues-handoff.md'), 'utf8')).toBe(markdown);
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it('measures prompt size in UTF-8 bytes, not JS string length', async () => {
+    const session = makeSession(cwd);
+    const markdown = '界'.repeat(25 * 1024);
+    extractContextMock.mockResolvedValue({ ...makeContext(session), markdown });
+
+    await crossToolResume(session, 'codex', 'inline', undefined, { debugPrompt: true });
+
+    const output = logSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+    expect(output).toContain('Read `.continues-handoff.md` first');
+    expect(Buffer.byteLength(output, 'utf8')).toBeLessThan(64 * 1024);
+    expect(fs.readFileSync(path.join(cwd, '.continues-handoff.md'), 'utf8')).toBe(markdown);
+  });
+
+  it('refuses to point to a handoff file that could not be written', async () => {
+    const session = makeSession(cwd);
+    const markdown = 'x'.repeat(140 * 1024);
+    extractContextMock.mockResolvedValue({ ...makeContext(session), markdown });
+    fs.mkdirSync(path.join(cwd, '.continues-handoff.md'));
+
+    await expect(crossToolResume(session, 'codex', 'inline', undefined, { debugPrompt: true })).rejects.toThrow(
+      'Failed to write handoff file',
+    );
+    expect(spawnMock).not.toHaveBeenCalled();
+    expect(logSpy).not.toHaveBeenCalled();
+  });
+
   it('rejects invalid runtime targets before extracting context or writing handoff files', async () => {
     const session = makeSession(cwd);
 

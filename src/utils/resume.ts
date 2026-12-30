@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { type ConfigOptions, resolveConfig as resolveHandoffConfig } from '../config/index.js';
-import { ToolNotAvailableError, UnknownSourceError } from '../errors.js';
+import { StorageError, ToolNotAvailableError, UnknownSourceError } from '../errors.js';
 import { logger } from '../logger.js';
 import { ALL_TOOLS, adapters } from '../parsers/registry.js';
 import type { SessionContext, SessionSource, UnifiedSession } from '../types/index.js';
@@ -130,12 +130,23 @@ export async function crossToolResume(
     );
   }
 
-  // Build prompt based on mode
-  const prompt = IS_WINDOWS
-    ? buildWindowsSafePrompt(session)
-    : mode === 'inline'
-      ? buildInlinePrompt(context, session)
-      : buildReferencePrompt(session);
+  // Linux limits each argv string to 128 KiB on typical 4 KiB-page hosts.
+  // Use a conservative UTF-8 byte limit on POSIX and keep the whole context on disk.
+  let prompt: string;
+  if (IS_WINDOWS) {
+    prompt = buildWindowsSafePrompt(session);
+  } else {
+    const inlinePrompt = mode === 'inline' ? buildInlinePrompt(context, session) : undefined;
+    if (inlinePrompt !== undefined && Buffer.byteLength(inlinePrompt, 'utf8') <= 64 * 1024) {
+      prompt = inlinePrompt;
+    } else {
+      if (!handoffWritten) {
+        throw new StorageError(localPath, 'Failed to write handoff file. Reference mode requires this file');
+      }
+      if (mode === 'inline') logger.warn('Handoff too large for inline arguments; using the context file instead.');
+      prompt = buildReferencePrompt(session);
+    }
+  }
 
   if (contextOptions?.debugPrompt) {
     console.log(prompt);
@@ -164,7 +175,7 @@ function buildInlinePrompt(context: SessionContext, session: UnifiedSession): st
 
 /**
  * Build a compact reference prompt that points to the handoff file.
- * Used when --reference flag is passed (for very large sessions).
+ * Used for --reference or when an inline prompt exceeds the launch-size limit.
  */
 function buildReferencePrompt(session: UnifiedSession): string {
   const sourceLabel = getSourceLabels()[session.source] || session.source;
