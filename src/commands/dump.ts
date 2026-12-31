@@ -87,7 +87,7 @@ export async function dumpCommand(
 
     // Clear progress line and print summary
     if (context.isTTY) {
-      process.stdout.write('\r' + ' '.repeat(80) + '\r');
+      process.stdout.write(`\r${' '.repeat(80)}\r`);
     }
 
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
