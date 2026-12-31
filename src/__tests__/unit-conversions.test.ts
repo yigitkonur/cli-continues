@@ -906,6 +906,32 @@ beforeAll(() => {
     toolSummaries: [],
     markdown: generateHandoffMarkdown(qwenCodeSession, qwenCodeMsgs, [], [], []),
   };
+
+  // Antigravity CLI (agy)
+  const agySession: UnifiedSession = {
+    id: 'test-agy-session-1',
+    source: 'agy',
+    cwd: '/home/user/project',
+    repo: 'project',
+    summary: 'Fix auth bug',
+    lines: 4,
+    bytes: 512,
+    createdAt: now,
+    updatedAt: now,
+    originalPath: '/tmp/test-agy-transcript.jsonl',
+  };
+  const agyMsgs: ConversationMessage[] = [
+    { role: 'user', content: 'Fix the authentication bug in login.ts', timestamp: now },
+    { role: 'assistant', content: 'The token validation was missing an expiration check.', timestamp: now },
+  ];
+  contexts.agy = {
+    session: agySession,
+    recentMessages: agyMsgs,
+    filesModified: ['/home/user/project/src/login.ts'],
+    pendingTasks: [],
+    toolSummaries: [],
+    markdown: generateHandoffMarkdown(agySession, agyMsgs, ['/home/user/project/src/login.ts'], [], []),
+  };
 });
 
 afterAll(() => {

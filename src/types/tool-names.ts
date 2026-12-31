@@ -19,6 +19,7 @@ export const TOOL_NAMES = Object.freeze([
   'roo-code',
   'kilo-code',
   'antigravity',
+  'agy',
   'kimi',
   'qwen-code',
 ] as const);
@@ -45,6 +46,7 @@ export const SHELL_TOOLS: ReadonlySet<string> = new Set([
   'exec_command',
   'shell_command',
   'Execute',
+  'run_command',
 ]);
 
 /** File read tools */
@@ -97,19 +99,19 @@ export const GLOB_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /** Web search tools */
-export const SEARCH_TOOLS: ReadonlySet<string> = new Set(['WebSearch', 'web_search', 'web_search_call']);
+export const SEARCH_TOOLS: ReadonlySet<string> = new Set(['WebSearch', 'web_search', 'web_search_call', 'search_web']);
 
 /** Web fetch tools */
 export const FETCH_TOOLS: ReadonlySet<string> = new Set(['WebFetch', 'web_fetch']);
 
 /** Subagent/task tools */
-export const TASK_TOOLS: ReadonlySet<string> = new Set(['Task', 'task', 'Agent']);
+export const TASK_TOOLS: ReadonlySet<string> = new Set(['Task', 'task', 'Agent', 'invoke_subagent']);
 
 /** Task output tools */
 export const TASK_OUTPUT_TOOLS: ReadonlySet<string> = new Set(['TaskOutput']);
 
 /** User interaction tools */
-export const ASK_TOOLS: ReadonlySet<string> = new Set(['AskUserQuestion', 'request_user_input']);
+export const ASK_TOOLS: ReadonlySet<string> = new Set(['AskUserQuestion', 'request_user_input', 'ask_question']);
 
 /** Tools to skip — internal bookkeeping, no useful handoff context */
 export const SKIP_TOOLS: ReadonlySet<string> = new Set([
@@ -123,6 +125,7 @@ export const SKIP_TOOLS: ReadonlySet<string> = new Set([
   'Lsp',
   'lsp',
   'update_plan',
+  'update_steps',
   'view_image',
 ]);
 

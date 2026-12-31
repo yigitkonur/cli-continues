@@ -9,6 +9,7 @@ import {
   type ForwardMapResult,
   normalizeAgentSandbox,
 } from '../utils/forward-flags.js';
+import { extractAgyContext, parseAgySessions } from './agy.js';
 import { extractAmpContext, parseAmpSessions } from './amp.js';
 import { extractAntigravityContext, parseAntigravitySessions } from './antigravity.js';
 import { extractClaudeContext, parseClaudeSessions } from './claude.js';
@@ -899,6 +900,70 @@ register({
   nativeResumeArgs: () => [],
   crossToolArgs: (prompt) => [prompt],
   resumeCommandDisplay: () => `antigravity`,
+});
+
+// ── Antigravity CLI (agy) ────────────────────────────────────────────
+function mapAgyFlags(context: ForwardFlagMapContext): ForwardMapResult {
+  const args: string[] = [];
+  const warnings: string[] = [];
+
+  const autoOccurrences = collectAutoApproveOccurrences(context);
+  const planOccurrences = normalizePlanOccurrences(context);
+  if (autoOccurrences.length > 0) {
+    context.consume(...autoOccurrences, ...planOccurrences);
+    args.push('--dangerously-skip-permissions');
+    if (planOccurrences.length > 0) {
+      warnings.push('Antigravity CLI precedence: auto-approve overrides plan mode.');
+    }
+  } else if (planOccurrences.length > 0) {
+    context.consume(...planOccurrences);
+    args.push('--mode', 'plan');
+  }
+
+  const sandboxOccurrences = context.all('sandbox');
+  if (sandboxOccurrences.length > 0) {
+    context.consume(...sandboxOccurrences);
+    const lastSandbox = sandboxOccurrences[sandboxOccurrences.length - 1];
+    const normalized = normalizeAgentSandbox(lastSandbox.value);
+    if (normalized === 'enabled') {
+      args.push('--sandbox');
+    } else if (normalized === undefined) {
+      warnings.push(`Antigravity CLI: unsupported --sandbox value "${String(lastSandbox.value)}" was ignored.`);
+    }
+  }
+
+  const model = context.latestString('model');
+  if (model) {
+    context.consumeKeys('model');
+    args.push('--model', model);
+  }
+
+  const agent = context.latestString('agent');
+  if (agent) {
+    context.consumeKeys('agent');
+    args.push('--agent', agent);
+  }
+
+  for (const directory of context.consumeAllCsvStrings('addDir', 'includeDirectories')) {
+    args.push('--add-dir', directory);
+  }
+
+  return { mappedArgs: args, warnings };
+}
+
+register({
+  name: 'agy',
+  label: 'Antigravity CLI',
+  color: chalk.hex('#7DD3FC'),
+  storagePath: '~/.gemini/antigravity-cli/',
+  envVar: 'AGY_HOME',
+  binaryName: 'agy',
+  parseSessions: parseAgySessions,
+  extractContext: extractAgyContext,
+  nativeResumeArgs: (s) => ['-r', s.id],
+  crossToolArgs: (prompt) => ['-i', prompt],
+  resumeCommandDisplay: (s) => `agy -r ${s.id}`,
+  mapHandoffFlags: mapAgyFlags,
 });
 
 // ── Kimi CLI ──────────────────────────────────────────────────────────

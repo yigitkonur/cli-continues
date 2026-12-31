@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {
+  extractAgyContext,
   extractAmpContext,
   extractAntigravityContext,
   extractClaudeContext,
@@ -22,6 +23,7 @@ import {
   extractOpenCodeContext,
   extractQwenCodeContext,
   extractRooCodeContext,
+  parseAgySessions,
   parseAmpSessions,
   parseAntigravitySessions,
   parseClaudeSessions,
@@ -59,6 +61,7 @@ const ALL_SOURCES: SessionSource[] = [
   'roo-code',
   'kilo-code',
   'antigravity',
+  'agy',
   'kimi',
   'qwen-code',
 ];
@@ -78,6 +81,7 @@ const parsers: Record<SessionSource, () => Promise<UnifiedSession[]>> = {
   'roo-code': parseRooCodeSessions,
   'kilo-code': parseKiloCodeSessions,
   antigravity: parseAntigravitySessions,
+  agy: parseAgySessions,
   kimi: parseKimiSessions,
   'qwen-code': parseQwenCodeSessions,
 };
@@ -97,6 +101,7 @@ const extractors: Record<SessionSource, (s: UnifiedSession) => Promise<SessionCo
   'roo-code': extractRooCodeContext,
   'kilo-code': extractKiloCodeContext,
   antigravity: extractAntigravityContext,
+  agy: extractAgyContext,
   kimi: extractKimiContext,
   'qwen-code': extractQwenCodeContext,
 };
