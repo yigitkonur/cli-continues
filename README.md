@@ -14,11 +14,11 @@ https://github.com/user-attachments/assets/6945f3a5-bd19-45ab-9702-6df8e165a734
 
 ## Supported tools
 
-16 AI coding agents, any-to-any handoff:
+17 AI coding agents, any-to-any handoff:
 
-**Claude Code** · **Codex** · **GitHub Copilot CLI** · **Gemini CLI** · **Cursor** · **Amp** · **Cline** · **Roo Code** · **Kilo Code** · **Kiro** · **Crush** · **OpenCode** · **Factory Droid** · **Antigravity** · **Kimi CLI** · **Qwen Code**
+**Claude Code** · **Codex** · **GitHub Copilot CLI** · **Gemini CLI** · **Cursor** · **Amp** · **Cline** · **Roo Code** · **Kilo Code** · **Kiro** · **Crush** · **OpenCode** · **Oh My Pi** · **Factory Droid** · **Antigravity** · **Kimi CLI** · **Qwen Code**
 
-That's 240 cross-tool handoff paths. Pick any source, pick any destination — it works.
+That's 272 cross-tool handoff paths. Pick any source, pick any destination — it works.
 
 ## Install
 
@@ -200,6 +200,7 @@ Every tool stores sessions differently — different formats, different schemas,
 | Antigravity | PB + brain artifacts + optional live RPC | `~/.gemini/antigravity/` |
 | Kimi CLI | JSONL + JSON | `~/.kimi/sessions/` |
 | Qwen Code | JSONL | `~/.qwen/projects/*/chats/` |
+| Oh My Pi | JSONL | `$PI_CODING_AGENT_DIR/sessions/` (default: `~/.omp/agent/sessions/`) |
 
 All reads are **read-only** — `continues` never modifies your session files. The global index lives at `~/.continues/sessions.jsonl`. Single-tool queries use `sessions.<source>.jsonl` in the same directory. Each file is replaced atomically, expires after five minutes and is invalidated when its storage environment changes.
 
