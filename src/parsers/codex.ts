@@ -33,6 +33,30 @@ import {
 const CODEX_HOME_DIR = process.env.CODEX_HOME || path.join(homeDir(), '.codex');
 const CODEX_SESSIONS_DIR = path.join(CODEX_HOME_DIR, 'sessions');
 const CODEX_ARCHIVED_SESSIONS_DIR = path.join(CODEX_HOME_DIR, 'archived_sessions');
+const CODEX_SESSION_INDEX_PATH = path.join(CODEX_HOME_DIR, 'session_index.jsonl');
+
+async function readCodexSessionNames(): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  if (!fs.existsSync(CODEX_SESSION_INDEX_PATH)) return names;
+  try {
+    const raw = await fs.promises.readFile(CODEX_SESSION_INDEX_PATH, 'utf8');
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const entry = JSON.parse(trimmed) as { id?: unknown; thread_name?: unknown };
+        if (typeof entry.id === 'string' && typeof entry.thread_name === 'string' && entry.thread_name.trim()) {
+          names.set(entry.id, entry.thread_name.trim());
+        }
+      } catch {
+        // skip malformed line
+      }
+    }
+  } catch (err) {
+    logger.debug('codex: failed to read session_index.jsonl', err);
+  }
+  return names;
+}
 
 const MAX_EXACT_LINE_COUNT_BYTES = 1024 * 1024;
 const MAX_METADATA_SCAN_BYTES = 1024 * 1024;
@@ -108,7 +132,7 @@ function parseFilename(filename: string): { timestamp: Date; id: string } | null
  * Parse all Codex sessions
  */
 export async function parseCodexSessions(options: SessionParseOptions = {}): Promise<UnifiedSession[]> {
-  const files = await findSessionFiles();
+  const [files, sessionNames] = await Promise.all([findSessionFiles(), readCodexSessionNames()]);
   const parsedSessions = await mapConcurrent(files, 16, async (filePath): Promise<UnifiedSession | null> => {
     try {
       const filename = path.basename(filePath);
@@ -135,7 +159,7 @@ export async function parseCodexSessions(options: SessionParseOptions = {}): Pro
           ? await extractLastCodexTimestamp(filePath)
           : undefined;
 
-      const summary = cleanSummary(firstUserMessage);
+      const summary = cleanSummary(sessionNames.get(parsed.id) || firstUserMessage);
 
       return {
         id: parsed.id,

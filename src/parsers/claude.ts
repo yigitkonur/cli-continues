@@ -63,6 +63,7 @@ async function parseSessionInfo(
   sessionId: string;
   cwd: string;
   gitBranch?: string;
+  customTitle?: string;
   firstUserMessage: string;
   firstTimestamp?: string;
   lastTimestamp?: string;
@@ -70,6 +71,7 @@ async function parseSessionInfo(
   let sessionId = '';
   let cwd = '';
   let gitBranch = '';
+  let customTitle = '';
   let firstUserMessage = '';
   let firstTimestamp = '';
   let lastTimestamp = '';
@@ -78,6 +80,14 @@ async function parseSessionInfo(
 
   const visitor = (parsed: unknown): 'continue' | 'stop' => {
     if (typeof parsed !== 'object' || parsed === null) return 'continue';
+    const rawRecord = parsed as Record<string, unknown>;
+    if (
+      rawRecord.type === 'custom-title' &&
+      typeof rawRecord.customTitle === 'string' &&
+      rawRecord.customTitle.trim()
+    ) {
+      customTitle = rawRecord.customTitle.trim();
+    }
     const msg = parsed as ClaudeMessage;
     if (msg.sessionId && !sessionId) sessionId = msg.sessionId;
     if (msg.cwd && !cwd) cwd = msg.cwd;
@@ -109,6 +119,10 @@ async function parseSessionInfo(
 
   if (options.lightweight) {
     await scanJsonlHead(filePath, 50, visitor);
+    const tailTitle = await readClaudeCustomTitleFromTail(filePath);
+    if (tailTitle) {
+      customTitle = tailTitle;
+    }
   } else {
     await scanJsonlFile(filePath, visitor);
   }
@@ -117,7 +131,50 @@ async function parseSessionInfo(
     sessionId = path.basename(filePath, '.jsonl');
   }
 
-  return { sessionId, cwd, gitBranch, firstUserMessage, firstTimestamp, lastTimestamp };
+  return {
+    sessionId,
+    cwd,
+    gitBranch,
+    customTitle: customTitle || undefined,
+    firstUserMessage,
+    firstTimestamp,
+    lastTimestamp,
+  };
+}
+
+const CLAUDE_TAIL_TITLE_BYTES = 64 * 1024;
+
+async function readClaudeCustomTitleFromTail(filePath: string): Promise<string> {
+  try {
+    const stat = await fs.promises.stat(filePath);
+    if (stat.size === 0) return '';
+    const readSize = Math.min(stat.size, CLAUDE_TAIL_TITLE_BYTES);
+    const startOffset = stat.size - readSize;
+    const handle = await fs.promises.open(filePath, 'r');
+    try {
+      const buf = Buffer.alloc(readSize);
+      await handle.read(buf, 0, readSize, startOffset);
+      const text = buf.toString('utf8');
+      if (!text.includes('"custom-title"')) return '';
+      let title = '';
+      for (const line of text.split('\n')) {
+        if (!line.includes('"custom-title"')) continue;
+        try {
+          const parsed = JSON.parse(line) as Record<string, unknown>;
+          if (parsed.type === 'custom-title' && typeof parsed.customTitle === 'string' && parsed.customTitle.trim()) {
+            title = parsed.customTitle.trim();
+          }
+        } catch {
+          // skip truncated boundary line
+        }
+      }
+      return title;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -133,7 +190,7 @@ export async function parseClaudeSessions(options: SessionParseOptions = {}): Pr
       const fileStats = fs.statSync(filePath);
       const stats = options.lightweight ? { lines: 0, bytes: fileStats.size } : await getFileStats(filePath);
 
-      const summary = cleanSummary(info.firstUserMessage);
+      const summary = cleanSummary(info.customTitle || info.firstUserMessage);
       const repo = extractRepoFromCwd(info.cwd);
 
       return {

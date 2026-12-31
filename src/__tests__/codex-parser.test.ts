@@ -406,4 +406,35 @@ describe('codex parser hardening', () => {
     expect(session.gitSha).toBe('fedcba0987654321');
     expect(context.sessionNotes?.sourceMetadata).toMatchObject({ gitSha: 'fedcba0987654321' });
   });
+
+  it('prefers the latest thread_name from session_index.jsonl over first user message', async () => {
+    const home = makeCodexHome();
+    const id = 'named-session-id';
+    writeRollout(home, path.join('sessions', '2026', '04', '15'), `rollout-2026-04-15T11-00-00-${id}.jsonl`, [
+      {
+        timestamp: '2026-04-15T11:00:00.000Z',
+        type: 'session_meta',
+        payload: { id, cwd: '/tmp/project' },
+      },
+      {
+        timestamp: '2026-04-15T11:00:01.000Z',
+        type: 'event_msg',
+        payload: { type: 'user_message', message: 'initial raw prompt text' },
+      },
+    ]);
+    fs.writeFileSync(
+      path.join(home, 'session_index.jsonl'),
+      `${[
+        JSON.stringify({ id, thread_name: 'Old Codex Name', updated_at: '2026-04-15T11:01:00Z' }),
+        JSON.stringify({ id, thread_name: 'Renamed Codex Thread', updated_at: '2026-04-15T11:02:00Z' }),
+      ].join('\n')}\n`,
+      'utf8',
+    );
+
+    const { parseCodexSessions } = await loadCodexParser(home);
+    const [session] = await parseCodexSessions();
+
+    expect(session.id).toBe(id);
+    expect(session.summary).toBe('Renamed Codex Thread');
+  });
 });
