@@ -122,6 +122,22 @@ describe('crossToolResume debug prompt mode', () => {
     expect(output).toContain('.continues-handoff-session-b.md');
   });
 
+  it('falls back to the reference prompt when the inline prompt would exceed the POSIX arg limit', async () => {
+    if (process.platform === 'win32') return; // POSIX-only code path
+    const session = makeSession(cwd);
+    const big = makeContext(session);
+    big.markdown = `# Big\n\n${'x'.repeat(70 * 1024)}`;
+    extractContextMock.mockResolvedValue(big);
+
+    await crossToolResume(session, 'codex', 'inline', undefined, { debugPrompt: true } as never);
+
+    const output = logSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+    expect(output).toContain('# 🔄 Session Handoff');
+    expect(output).toContain('Read `.continues-handoff-resume-debug-test.md` first');
+    expect(output).not.toContain('x'.repeat(100));
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
   it('rejects invalid runtime targets before extracting context or writing handoff files', async () => {
     const session = makeSession(cwd);
 

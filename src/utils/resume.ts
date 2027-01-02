@@ -73,49 +73,11 @@ export function resolveCrossToolForwarding(
   return resolveTargetForwarding(target, adapter.mapHandoffFlags, options);
 }
 
-function hasConfigOverride(args: string[], key: string): boolean {
-  const keyPrefix = `${key}=`;
-
-  for (let index = 0; index < args.length; index += 1) {
-    const token = args[index];
-
-    if ((token === '-c' || token === '--config') && index + 1 < args.length) {
-      const value = args[index + 1]?.trim();
-      if (value?.startsWith(keyPrefix)) return true;
-      index += 1;
-      continue;
-    }
-
-    if (token.startsWith('-c=')) {
-      if (token.slice(3).trim().startsWith(keyPrefix)) return true;
-    }
-
-    if (token.startsWith('--config=')) {
-      if (token.slice('--config='.length).trim().startsWith(keyPrefix)) return true;
-    }
-  }
-
-  return false;
-}
-
-export function getDefaultHandoffInitArgs(target: SessionSource, forwardedArgs: string[] = []): string[] {
-  if (target !== 'codex') return [];
-
-  const defaults: string[] = [];
-
-  if (!hasConfigOverride(forwardedArgs, 'model_reasoning_effort')) {
-    defaults.push('-c', 'model_reasoning_effort="high"');
-  }
-
-  if (!hasConfigOverride(forwardedArgs, 'model_reasoning_summary')) {
-    defaults.push('-c', 'model_reasoning_summary="detailed"');
-  }
-
-  if (!hasConfigOverride(forwardedArgs, 'model_supports_reasoning_summaries')) {
-    defaults.push('-c', 'model_supports_reasoning_summaries=true');
-  }
-
-  return defaults;
+export function getDefaultHandoffInitArgs(_target: SessionSource, _forwardedArgs: string[] = []): string[] {
+  // Codex CLI 0.178+ rejects `-c model_supports_reasoning_summaries=true` and
+  // exits; `-c`/`--config` is deprecated and would silently override the user's
+  // config.toml, so no target gets injected defaults.
+  return [];
 }
 
 function resolveHandoffConfig(options?: HandoffContextOptions): VerbosityConfig {
@@ -304,12 +266,26 @@ export async function crossToolResume(
     );
   }
 
-  // Build prompt based on mode
-  const prompt = IS_WINDOWS
+  // Build prompt based on mode. On POSIX a single argument is capped at
+  // MAX_ARG_STRLEN (128 KiB); past a conservative 64 KiB UTF-8 budget an
+  // inline prompt would fail with spawn E2BIG, so fall back to the reference
+  // prompt — which requires the handoff file write to have succeeded.
+  const E2BIG_SAFE_ARG_BYTES = 64 * 1024;
+  let useReference = !IS_WINDOWS && mode === 'reference';
+  let prompt = IS_WINDOWS
     ? buildWindowsSafePrompt(session)
     : mode === 'inline'
       ? buildInlinePrompt(context, session)
       : buildReferencePrompt(session);
+  if (!IS_WINDOWS && mode === 'inline' && Buffer.byteLength(prompt, 'utf8') > E2BIG_SAFE_ARG_BYTES) {
+    useReference = true;
+    prompt = buildReferencePrompt(session);
+  }
+  if (useReference && !handoffWritten) {
+    throw new Error(
+      `Failed to write handoff file to ${localPath}. Reference-mode resume requires this file. Check directory permissions.`,
+    );
+  }
 
   if (contextOptions?.debugPrompt) {
     console.log(prompt);

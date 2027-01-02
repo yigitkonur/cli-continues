@@ -182,44 +182,23 @@ describe('cross-tool forwarding', () => {
     expect(getDefaultHandoffInitArgs('qwen-code')).toEqual([]);
     expect(getDefaultHandoffInitArgs('antigravity')).toEqual([]);
 
-    expect(getDefaultHandoffInitArgs('codex')).toEqual([
-      '-c',
-      'model_reasoning_effort="high"',
-      '-c',
-      'model_reasoning_summary="detailed"',
-      '-c',
-      'model_supports_reasoning_summaries=true',
-    ]);
+    expect(getDefaultHandoffInitArgs('codex')).toEqual([]);
   });
 
-  it('keeps codex reasoning defaults when explicit forwarding args are present', () => {
+  it('keeps codex free of injected -c defaults even with explicit forwarding args', () => {
     const args = getDefaultHandoffInitArgs('codex', [
       '--dangerously-bypass-approvals-and-sandbox',
       '--sandbox',
       'workspace-write',
     ]);
 
-    expect(args).toEqual([
-      '-c',
-      'model_reasoning_effort="high"',
-      '-c',
-      'model_reasoning_summary="detailed"',
-      '-c',
-      'model_supports_reasoning_summaries=true',
-    ]);
+    expect(args).toEqual([]);
   });
 
-  it('keeps codex reasoning defaults when approval-mode is explicitly set', () => {
+  it('keeps codex free of injected -c defaults when approval-mode is explicitly set', () => {
     const args = getDefaultHandoffInitArgs('codex', ['--approval-mode', 'yolo']);
 
-    expect(args).toEqual([
-      '-c',
-      'model_reasoning_effort="high"',
-      '-c',
-      'model_reasoning_summary="detailed"',
-      '-c',
-      'model_supports_reasoning_summaries=true',
-    ]);
+    expect(args).toEqual([]);
   });
 
   it('shows mapped forward args in cross-tool command preview', () => {
