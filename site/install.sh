@@ -3,7 +3,7 @@
 # Usage:
 #   curl -fsSL https://ankitsamaddar.github.io/cli-continues/install.sh | sh
 # Optional environment variables:
-#   CONTINUES_VERSION     Pin a specific tag (e.g. "v5.2.2")
+#   CONTINUES_VERSION     Pin a specific tag (e.g. "v5.2.3")
 #   CONTINUES_INSTALL_DIR Override install dir (default: "$HOME/.local/bin")
 #   CONTINUES_FORCE       Set to "1" to reinstall even if already on latest
 

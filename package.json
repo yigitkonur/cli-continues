@@ -1,6 +1,6 @@
 {
   "name": "continues",
-  "version": "5.2.2",
+  "version": "5.2.3",
   "description": "Never lose context. Resume any AI coding session across 31 CLI tools including Claude Code, Codex, Copilot, Gemini CLI, Cursor, Amp, Cline, Roo Code, Kilo Code, Kiro, Crush, OpenCode, Droid, Antigravity, Kimi, Qwen Code, Pi, OMP, Devin, CommandCode, Mistral Vibe, VS Code Copilot, JCode, Freebuff, Agentty/Xibe, Grok, Hermes, MastraCode, Muse, OpenHands & ZCode.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

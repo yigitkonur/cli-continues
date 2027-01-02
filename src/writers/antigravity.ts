@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
 import type { NativeWriteResult } from './jcode.js';
+import { translateToolCallForTarget } from './tool-translator.js';
 
 function getAntigravityCliConversationsDir(): string {
   const explicit = process.env.ANTIGRAVITY_CLI_HOME?.trim();
@@ -220,17 +221,20 @@ export function writeAntigravityNativeSession(context: SessionContext): NativeWr
       const toolCalls = msg.toolCalls ?? [];
       if (!msg.content.trim() && !thinkingText && toolCalls.length === 0) continue;
 
-      // Tool calls are stored verbatim (portable name + JSON args) — the same
-      // convention proven by clean-room Antigravity adapters. Arbitrary names go
-      // through the generic-tool path; they are never renamed to privileged
-      // built-ins.
-      const emittedCalls = toolCalls.map((tc) => ({
-        callId: tc.id || `call_${crypto.randomBytes(6).toString('hex')}`,
-        name: tc.name,
-        args: tc.arguments ?? {},
-        result: tc.result,
-        success: tc.success,
-      }));
+      // Translate tool calls into Antigravity's native dialect (run_command,
+      // read_file, edit_file, … with native arg keys like CommandLine/Path) so
+      // the agy UI renders them as real tool calls instead of unknown names.
+      // Unknown/MCP tools pass through verbatim.
+      const emittedCalls = toolCalls.map((tc) => {
+        const translated = translateToolCallForTarget(tc, 'antigravity');
+        return {
+          callId: tc.id || `call_${crypto.randomBytes(6).toString('hex')}`,
+          name: translated.name,
+          args: translated.arguments,
+          result: tc.result,
+          success: tc.success,
+        };
+      });
 
       const parts: Buffer[] = [];
       if (msg.content.trim()) parts.push(fieldText(1, msg.content));
@@ -250,7 +254,12 @@ export function writeAntigravityNativeSession(context: SessionContext): NativeWr
         if (call.result === undefined) continue;
         const genericParts: Buffer[] = [];
         for (const [k, v] of Object.entries(call.args)) {
-          genericParts.push(fieldBytes(1, Buffer.concat([fieldText(1, k), fieldText(2, JSON.stringify(v))])));
+          genericParts.push(
+            fieldBytes(
+              1,
+              Buffer.concat([fieldText(1, k), fieldText(2, typeof v === 'string' ? v : JSON.stringify(v))]),
+            ),
+          );
         }
         const linkage = Buffer.concat([fieldText(1, 'continues_call_id'), fieldText(2, call.callId)]);
         genericParts.push(fieldBytes(2, Buffer.concat([fieldText(1, call.result), fieldBytes(2, linkage)])));

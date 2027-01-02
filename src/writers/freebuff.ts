@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
 import type { NativeWriteResult } from './jcode.js';
+import { translateToolCallForTarget } from './tool-translator.js';
 
 function getManicodeHome(): string {
   const configured = process.env.MANICODE_HOME?.trim() || process.env.FREEBUFF_HOME?.trim();
@@ -85,13 +86,14 @@ export function writeFreebuffNativeSession(context: SessionContext): NativeWrite
       blocks.push({ type: 'text', content: msg.content, textType: 'text' });
     }
     for (const tc of msg.toolCalls ?? []) {
+      const translated = translateToolCallForTarget(tc, 'freebuff');
       blocks.push({
         type: 'tool',
-        toolName: tc.name,
+        toolName: translated.name,
         toolCallId: tc.id || `call_${msgMs}_${crypto.randomBytes(3).toString('hex')}`,
-        input: tc.arguments ?? {},
-        ...(tc.result !== undefined ? { output: tc.result } : {}),
-        ...(tc.success === false ? { isError: true } : {}),
+        input: translated.arguments,
+        ...(translated.result !== undefined ? { output: translated.result } : {}),
+        ...(translated.success === false ? { isError: true } : {}),
       });
     }
     messages.push({

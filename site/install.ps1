@@ -2,7 +2,7 @@
 # Usage:
 #   irm https://ankitsamaddar.github.io/cli-continues/install.ps1 | iex
 # Optional environment variables:
-#   $env:CONTINUES_VERSION     Pin a specific tag (e.g. "v5.2.2")
+#   $env:CONTINUES_VERSION     Pin a specific tag (e.g. "v5.2.3")
 #   $env:CONTINUES_INSTALL_DIR Override install dir (default: "$HOME\.local\bin")
 #   $env:CONTINUES_FORCE       Set to "1" to reinstall even if already on latest
 

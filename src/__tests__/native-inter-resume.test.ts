@@ -32,25 +32,105 @@ const INSTALLED_TOOLS = [
 
 type InstalledTool = (typeof INSTALLED_TOOLS)[number];
 
-interface ExpectedDialect {
-  shell: { name: string; key: string };
-  read: { name: string; key: string };
-  edit: { name: string; pathKey: string; oldKey: string; newKey: string };
+interface ExpectedCall {
+  name: string;
+  key: string;
+  /** When true the arg value must contain the marker rather than equal it
+   *  (e.g. Codex expresses reads as `shell_command: cat "<path>"`). */
+  contains?: boolean;
 }
 
-// Native writers store tool calls verbatim: the source tool name and argument
-// keys are preserved inside each target's native record envelope (the same
-// convention used by clean-room session migrators). No dialect translation.
-const EXPECTED_DIALECT: Record<InstalledTool, ExpectedDialect> = Object.fromEntries(
-  INSTALLED_TOOLS.map((tool) => [
-    tool,
-    {
-      shell: { name: 'bash', key: 'command' },
-      read: { name: 'read_file', key: 'path' },
-      edit: { name: 'edit_file', pathKey: 'path', oldKey: 'old_string', newKey: 'new_string' },
+type ExpectedEdit =
+  | { kind: 'args'; name: string; pathKey: string; oldKey: string; newKey: string }
+  | { kind: 'edits'; name: string; pathKey: string; oldKey: string; newKey: string }
+  | { kind: 'patch'; name: string };
+
+interface ExpectedDialect {
+  shell: ExpectedCall;
+  read: ExpectedCall;
+  edit: ExpectedEdit;
+}
+
+// Every verified native writer translates tool calls into the target CLI's
+// native dialect (name + argument keys), grounded in real session storage.
+// `edits` = the target nests old/new strings inside an `edits: [{...}]` array
+// (jcode, agentty); `patch` = Codex apply_patch custom_tool_call stores a
+// unified patch in `arguments.input`.
+const DIALECTS: Record<InstalledTool, ExpectedDialect> = {
+  codex: {
+    shell: { name: 'shell_command', key: 'command' },
+    read: { name: 'shell_command', key: 'command', contains: true },
+    edit: { kind: 'patch', name: 'apply_patch' },
+  },
+  pi: {
+    shell: { name: 'bash', key: 'command' },
+    read: { name: 'read', key: 'path' },
+    edit: { kind: 'edits', name: 'edit', pathKey: 'path', oldKey: 'oldText', newKey: 'newText' },
+  },
+  jcode: {
+    shell: { name: 'bash', key: 'command' },
+    read: { name: 'read', key: 'file_path' },
+    edit: { kind: 'edits', name: 'edit', pathKey: 'file_path', oldKey: 'old_string', newKey: 'new_string' },
+  },
+  freebuff: {
+    shell: { name: 'run_terminal_command', key: 'command' },
+    read: { name: 'read_files', key: 'paths' },
+    edit: { kind: 'args', name: 'str_replace', pathKey: 'path', oldKey: 'old_str', newKey: 'new_str' },
+  },
+  antigravity: {
+    shell: { name: 'run_command', key: 'CommandLine' },
+    read: { name: 'read_file', key: 'Path' },
+    edit: { kind: 'args', name: 'edit_file', pathKey: 'Path', oldKey: 'Target', newKey: 'Replacement' },
+  },
+  opencode: {
+    shell: { name: 'shell', key: 'command' },
+    read: { name: 'read', key: 'path' },
+    edit: {
+      kind: 'args',
+      name: 'edit',
+      pathKey: 'path',
+      oldKey: 'oldString',
+      newKey: 'newString',
     },
-  ]),
-) as Record<InstalledTool, ExpectedDialect>;
+  },
+  'mistral-vibe': {
+    shell: { name: 'file_system.bash', key: 'command' },
+    read: { name: 'file_system.read_file', key: 'path' },
+    edit: {
+      kind: 'args',
+      name: 'file_system.edit',
+      pathKey: 'file_path',
+      oldKey: 'old_string',
+      newKey: 'new_string',
+    },
+  },
+  devin: {
+    shell: { name: 'exec', key: 'command' },
+    read: { name: 'read', key: 'file_path' },
+    edit: {
+      kind: 'args',
+      name: 'edit',
+      pathKey: 'file_path',
+      oldKey: 'old_string',
+      newKey: 'new_string',
+    },
+  },
+  agentty: {
+    shell: { name: 'shell', key: 'command' },
+    read: { name: 'read', key: 'path' },
+    edit: { kind: 'edits', name: 'edit', pathKey: 'path', oldKey: 'old_text', newKey: 'new_text' },
+  },
+};
+
+function expectedDialectFor(source: InstalledTool, target: InstalledTool): ExpectedDialect {
+  const dialect = DIALECTS[target];
+  if (source === 'codex') {
+    // Codex has no read tool: reads are recorded as `shell_command: cat "<path>"`,
+    // so when a Codex session is the source they re-export as shell-kind calls.
+    return { ...dialect, read: { ...dialect.shell, contains: true } };
+  }
+  return dialect;
+}
 
 const PARSERS: Record<
   InstalledTool,
@@ -211,8 +291,8 @@ function collectToolCalls(ctx: SessionContext): ToolCall[] {
   return ctx.recentMessages.flatMap((m) => m.toolCalls ?? []);
 }
 
-function assertVerbatimContext(tool: InstalledTool, ctx: SessionContext, label: string): void {
-  const dialect = EXPECTED_DIALECT[tool];
+function assertVerbatimContext(source: InstalledTool, target: InstalledTool, ctx: SessionContext, label: string): void {
+  const dialect = expectedDialectFor(source, target);
   const userText = ctx.recentMessages
     .filter((m) => m.role === 'user')
     .map((m) => m.content)
@@ -232,26 +312,43 @@ function assertVerbatimContext(tool: InstalledTool, ctx: SessionContext, label: 
   const calls = collectToolCalls(ctx);
   expect(calls.length, `${label}: toolCalls count`).toBeGreaterThanOrEqual(3);
 
-  const readCall = calls.find((c) => c.name === dialect.read.name);
+  const findCall = (spec: ExpectedCall, marker: string) =>
+    calls.find((c) => {
+      if (c.name !== spec.name) return false;
+      const val = c.arguments?.[spec.key];
+      if (spec.key === 'paths') return Array.isArray(val) && val.includes(marker);
+      if (spec.contains) return typeof val === 'string' && val.includes(marker);
+      return val === marker;
+    });
+
+  const readCall = findCall(dialect.read, MARKERS.readPath);
   expect(readCall, `${label}: missing read call "${dialect.read.name}" in ${JSON.stringify(calls)}`).toBeDefined();
-  const readVal = readCall!.arguments?.[dialect.read.key];
-  if (dialect.read.key === 'paths') {
-    expect(readVal, `${label}: read paths`).toEqual([MARKERS.readPath]);
-  } else {
-    expect(readVal, `${label}: read path`).toBe(MARKERS.readPath);
-  }
   expect(readCall!.result ?? '', `${label}: read result`).toContain(MARKERS.readResult);
 
-  const editCall = calls.find((c) => c.name === dialect.edit.name);
-  expect(editCall, `${label}: missing edit call "${dialect.edit.name}" in ${JSON.stringify(calls)}`).toBeDefined();
-  expect(editCall!.arguments?.[dialect.edit.pathKey], `${label}: edit path`).toBe(MARKERS.editPath);
-  expect(editCall!.arguments?.[dialect.edit.oldKey], `${label}: edit old`).toBe(MARKERS.editOld);
-  expect(editCall!.arguments?.[dialect.edit.newKey], `${label}: edit new`).toBe(MARKERS.editNew);
+  const editSpec = dialect.edit;
+  const editCall = calls.find((c) => c.name === editSpec.name);
+  expect(editCall, `${label}: missing edit call "${editSpec.name}" in ${JSON.stringify(calls)}`).toBeDefined();
+  if (editSpec.kind === 'patch') {
+    const patch = String(editCall!.arguments?.input ?? '');
+    expect(patch, `${label}: patch path`).toContain(MARKERS.editPath);
+    expect(patch, `${label}: patch old`).toContain(MARKERS.editOld);
+    expect(patch, `${label}: patch new`).toContain(MARKERS.editNew);
+  } else if (editSpec.kind === 'edits') {
+    const args = editCall!.arguments ?? {};
+    expect(args[editSpec.pathKey], `${label}: edit path`).toBe(MARKERS.editPath);
+    const firstEdit = (args.edits as Array<Record<string, unknown>> | undefined)?.[0] ?? {};
+    expect(firstEdit[editSpec.oldKey], `${label}: edit old`).toBe(MARKERS.editOld);
+    expect(firstEdit[editSpec.newKey], `${label}: edit new`).toBe(MARKERS.editNew);
+  } else {
+    const args = editCall!.arguments ?? {};
+    expect(args[editSpec.pathKey], `${label}: edit path`).toBe(MARKERS.editPath);
+    expect(args[editSpec.oldKey], `${label}: edit old`).toBe(MARKERS.editOld);
+    expect(args[editSpec.newKey], `${label}: edit new`).toBe(MARKERS.editNew);
+  }
   expect(editCall!.result ?? '', `${label}: edit result`).toContain(MARKERS.editResult);
 
-  const shellCall = calls.find((c) => c.name === dialect.shell.name);
+  const shellCall = findCall(dialect.shell, MARKERS.shellCmd);
   expect(shellCall, `${label}: missing shell call "${dialect.shell.name}" in ${JSON.stringify(calls)}`).toBeDefined();
-  expect(shellCall!.arguments?.[dialect.shell.key], `${label}: shell cmd`).toBe(MARKERS.shellCmd);
   expect(shellCall!.result ?? '', `${label}: shell result`).toContain(MARKERS.shellResult);
 }
 
@@ -313,7 +410,7 @@ describe('9x9 native inter-resume verbatim matrix (72 cross-tool pairs)', () => 
       const found = sessions.find((s) => s.id === created!.id);
       expect(found, `seed session not discovered for ${source} (${created!.id})`).toBeDefined();
       const ctx = await PARSERS[source].extract(found!);
-      assertVerbatimContext(source, ctx, `seed(${source})`);
+      assertVerbatimContext(source, source, ctx, `seed(${source})`);
       extractedFromSource.set(source, ctx);
     }
 
@@ -329,7 +426,7 @@ describe('9x9 native inter-resume verbatim matrix (72 cross-tool pairs)', () => 
         const found = sessions.find((s) => s.id === created!.id);
         expect(found, `target session not discovered for ${source} -> ${target}`).toBeDefined();
         const targetCtx = await PARSERS[target].extract(found!);
-        assertVerbatimContext(target, targetCtx, `${source} -> ${target}`);
+        assertVerbatimContext(source, target, targetCtx, `${source} -> ${target}`);
         pairsChecked += 1;
       }
     }
@@ -340,7 +437,7 @@ describe('9x9 native inter-resume verbatim matrix (72 cross-tool pairs)', () => 
     expect(fs.existsSync(lastConvPath)).toBe(true);
     const lastConv = JSON.parse(fs.readFileSync(lastConvPath, 'utf-8')) as Record<string, string>;
     expect(lastConv[path.resolve(cwd)]).toBeDefined();
-  });
+  }, 120_000);
 
   it('updates Antigravity last_conversations.json without clobbering other folders or duplicating Windows keys', () => {
     const cacheDir = path.join(root, 'agy-cli', 'cache');

@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
 import type { NativeWriteResult } from './jcode.js';
+import { translateToolCallForTarget } from './tool-translator.js';
 
 function getTargetThreadsDir(): string {
   const explicitXibeThreads = process.env.XIBE_THREADS_DIR?.trim();
@@ -70,12 +71,13 @@ export function writeAgenttyNativeSession(context: SessionContext): NativeWriteR
     const toolCalls =
       msg.role === 'assistant' && msg.toolCalls?.length
         ? msg.toolCalls.map((tc) => {
+            const translated = translateToolCallForTarget(tc, 'agentty');
             return {
               id: tc.id || crypto.randomBytes(6).toString('hex'),
-              name: tc.name,
-              args: tc.arguments ?? {},
-              ...(tc.result !== undefined ? { output: tc.result } : {}),
-              status: tc.success === false ? 'error' : 'completed',
+              name: translated.name,
+              args: translated.arguments,
+              ...(translated.result !== undefined ? { output: translated.result } : {}),
+              status: translated.success === false ? 'error' : 'completed',
             };
           })
         : [];

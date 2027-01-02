@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.3] - 2026-01-02
+
+### Fixed
+
+- **Malformed tool calls in native handoffs**: all 9 verified native writers (`codex`, `pi`, `jcode`, `freebuff`, `antigravity`, `opencode`, `mistral-vibe`, `devin`, `agentty`) now translate tool calls into each target CLI's native tool names and argument keys instead of storing the source dialect verbatim. Codex writes/edits are emitted as real `apply_patch` custom tool calls, pi/jcode/agentty edits use their native `edits[]` shapes, and kinds with no confident native equivalent (plus unknown/MCP tools) still pass through unchanged
+
 ## [5.2.2] - 2026-01-02
 
 ### Fixed

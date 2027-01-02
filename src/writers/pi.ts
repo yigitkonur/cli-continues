@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
 import type { NativeWriteResult } from './jcode.js';
+import { translateToolCallForTarget } from './tool-translator.js';
 
 function getPiSessionsDir(): string {
   const explicit = process.env.PI_CODING_AGENT_SESSION_DIR?.trim();
@@ -76,9 +77,20 @@ export function buildPiV3Records(context: SessionContext, sessionId: string, cwd
     }
     const emittedCalls: Array<{ id: string; name: string; result?: string; success?: boolean }> = [];
     for (const tc of msg.toolCalls ?? []) {
+      const translated = translateToolCallForTarget(tc, 'pi');
       const callId = tc.id || `call_${crypto.randomBytes(4).toString('hex')}`;
-      contentBlocks.push({ type: 'toolCall', id: callId, name: tc.name, arguments: tc.arguments ?? {} });
-      emittedCalls.push({ id: callId, name: tc.name, result: tc.result, success: tc.success });
+      contentBlocks.push({
+        type: 'toolCall',
+        id: callId,
+        name: translated.name,
+        arguments: translated.arguments,
+      });
+      emittedCalls.push({
+        id: callId,
+        name: translated.name,
+        result: translated.result,
+        success: translated.success,
+      });
     }
 
     records.push({

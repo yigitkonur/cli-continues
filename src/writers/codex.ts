@@ -4,6 +4,26 @@ import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
 import type { NativeWriteResult } from './jcode.js';
+import { translateToolCallForTarget } from './tool-translator.js';
+
+function buildApplyPatchInput(args: Record<string, unknown>): string | undefined {
+  // A Codex-source apply_patch call keeps its original patch text in `input`;
+  // reuse it verbatim so multi-hunk patches survive multi-hop continues.
+  if (typeof args.input === 'string' && args.input.includes('***')) return args.input;
+  const filePath = typeof args.path === 'string' ? args.path : '';
+  if (!filePath) return undefined;
+  const lines = ['*** Begin Patch'];
+  if (typeof args.old_string === 'string' || typeof args.new_string === 'string') {
+    lines.push(`*** Update File: ${filePath}`, '@@');
+    for (const l of String(args.old_string ?? '').split('\n')) lines.push(`-${l}`);
+    for (const l of String(args.new_string ?? '').split('\n')) lines.push(`+${l}`);
+  } else {
+    lines.push(`*** Add File: ${filePath}`);
+    for (const l of String(args.content ?? '').split('\n')) lines.push(`+${l}`);
+  }
+  lines.push('*** End Patch');
+  return lines.join('\n');
+}
 
 function getCodexHome(): string {
   const configured = process.env.CODEX_HOME?.trim();
@@ -99,16 +119,42 @@ export function writeCodexNativeSession(context: SessionContext): NativeWriteRes
         );
       }
       for (const tc of msg.toolCalls ?? []) {
+        const translated = translateToolCallForTarget(tc, 'codex');
         const callId = tc.id || `call_${crypto.randomBytes(6).toString('hex')}`;
+        const patchInput = translated.name === 'apply_patch' ? buildApplyPatchInput(translated.arguments) : undefined;
+        if (patchInput !== undefined) {
+          lines.push(
+            JSON.stringify({
+              timestamp,
+              type: 'response_item',
+              payload: {
+                type: 'custom_tool_call',
+                name: 'apply_patch',
+                call_id: callId,
+                input: patchInput,
+              },
+            }),
+          );
+          if (tc.result !== undefined) {
+            lines.push(
+              JSON.stringify({
+                timestamp,
+                type: 'response_item',
+                payload: { type: 'custom_tool_call_output', call_id: callId, output: tc.result },
+              }),
+            );
+          }
+          continue;
+        }
         lines.push(
           JSON.stringify({
             timestamp,
             type: 'response_item',
             payload: {
               type: 'function_call',
-              name: tc.name,
+              name: translated.name,
               call_id: callId,
-              arguments: JSON.stringify(tc.arguments ?? {}),
+              arguments: JSON.stringify(translated.arguments),
             },
           }),
         );

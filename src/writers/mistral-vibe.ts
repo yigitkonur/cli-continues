@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import type { SessionContext } from '../types/index.js';
 import { homeDir } from '../utils/parser-helpers.js';
 import type { NativeWriteResult } from './jcode.js';
+import { translateToolCallForTarget } from './tool-translator.js';
 
 function getVibeHome(): string {
   const configured = process.env.VIBE_HOME?.trim();
@@ -213,13 +214,14 @@ export function writeMistralVibeNativeSession(context: SessionContext): NativeWr
 
     if (msg.role === 'assistant') {
       for (const tc of msg.toolCalls ?? []) {
+        const translated = translateToolCallForTarget(tc, 'mistral-vibe');
         historyEntries.push({
           createdAt: ts,
           detail: {
             callId: tc.id || `call_${crypto.randomBytes(6).toString('hex')}`,
-            input: tc.arguments ?? {},
+            input: translated.arguments,
             kind: 'tool',
-            toolName: tc.name,
+            toolName: translated.name,
           },
           generationStatus: 'completed',
           id: nextEntryId(),
