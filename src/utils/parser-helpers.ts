@@ -16,7 +16,7 @@ export function cleanSummary(text: string, maxLen = 50): string {
  */
 export function extractRepoFromCwd(cwd: string): string {
   if (!cwd) return '';
-  const parts = cwd.split('/').filter(Boolean);
+  const parts = cwd.split(/[\\/]/).filter(Boolean);
   if (parts.length >= 2) {
     return parts.slice(-2).join('/');
   }

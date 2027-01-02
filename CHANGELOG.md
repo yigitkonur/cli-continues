@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.2] - 2026-01-02
+
+### Fixed
+
+- **Session list truncation**: `cont list`/`cont pick` no longer cut off session details — `extractRepoFromCwd` now splits Windows paths on both separators, the project column shows the last two folders relative to home (e.g. `~\Downloads\cli-continues`), the summary width adapts to the terminal, and the full session id is always displayed
+
 ## [5.2.1] - 2026-12-29
 
 ### Added
