@@ -41,7 +41,7 @@ Optional environment variables:
 
 | Variable                | Purpose                                           |
 |:----------------------- |:------------------------------------------------- |
-| `CONTINUES_VERSION`     | Pin a specific release tag (e.g. `v5.2.3`)        |
+| `CONTINUES_VERSION`     | Pin a specific release tag (e.g. `v5.2.4`)        |
 | `CONTINUES_INSTALL_DIR` | Override the install directory                    |
 | `CONTINUES_FORCE=1`     | Reinstall even when already on the target version |
 

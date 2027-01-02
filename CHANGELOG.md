@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.4] - 2026-01-02
+
+### Fixed
+
+- **Codex handoffs crashed on startup**: `getDefaultHandoffInitArgs` no longer injects `-c model_reasoning_effort` / `model_reasoning_summary` / `model_supports_reasoning_summaries` into codex launches — Codex CLI 0.178+ rejects the latter key and exits, and `-c` overrides are deprecated in favor of `config.toml`. Explicitly forwarded flags still pass through
+- **POSIX `spawn E2BIG` on large handoffs**: inline prompts over a conservative 64 KiB UTF-8 budget automatically fall back to the reference prompt, and reference mode now refuses to launch when the handoff file could not be written
+
 ## [5.2.3] - 2026-01-02
 
 ### Fixed
